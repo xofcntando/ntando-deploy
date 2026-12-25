@@ -713,12 +713,54 @@ function createMockPanel() {
       const dash = await c.get('/');
       assert.strictEqual(dash.status, 200);
       assert.ok(dash.text.includes('id="app-list"'), 'dashboard at /');
-      assert.ok(dash.text.includes("var BASE = \"\""), 'dashboard base is empty when ROOT_APP is unset');
+      assert.ok(dash.text.includes('window.ND_BASE = ""'), 'dashboard base is empty when ROOT_APP is unset');
+      assert.ok(dash.text.includes('/static/dashboard.css'), 'dashboard loads its stylesheet from /static/');
+      assert.ok(dash.text.includes('/static/dashboard.js'), 'dashboard loads its script from /static/');
       const apps = await c.get('/api/apps');
       assert.strictEqual(apps.status, 200);
       assert.ok(Array.isArray(apps.json.apps));
       const login = await c.get('/_deploy/api/apps');
       assert.strictEqual(login.status, 404, '/_deploy is not special when ROOT_APP is unset');
+    });
+
+    await test('dashboard UI lives in public/ files (served statically, placeholders substituted, no inline <style> in server.js)', async () => {
+      for (const f of ['dashboard.html', 'dashboard.css', 'dashboard.js', 'index.html', 'landing.css', 'ntandomods-mark.png']) {
+        assert.ok(fs.existsSync(path.join(ROOT, 'public', f)), 'public/' + f + ' exists');
+      }
+      const css = await c.get('/static/dashboard.css');
+      assert.strictEqual(css.status, 200);
+      assert.ok(/text\/css/.test(css.headers.get('content-type')), 'css mime: ' + css.headers.get('content-type'));
+      assert.ok(css.text.includes('.logs'), 'dashboard stylesheet content');
+      const js = await c.get('/static/dashboard.js');
+      assert.strictEqual(js.status, 200);
+      assert.ok(/javascript/.test(js.headers.get('content-type')));
+      assert.ok(js.text.includes('EventSource'), 'dashboard script content');
+      assert.ok(!/\{\{[A-Z_]+\}\}/.test(js.text), 'dashboard.js has no unresolved placeholders (valid static JS)');
+      const logo = await c.get('/static/ntandomods-mark.png');
+      assert.strictEqual(logo.status, 200);
+      assert.ok(/image\/png/.test(logo.headers.get('content-type')));
+      const traversal = await c.get('/static/..%2Fserver.js');
+      assert.ok(traversal.status === 404 || traversal.status === 400, 'path traversal blocked: ' + traversal.status);
+      const missing = await c.get('/static/nope.css');
+      assert.strictEqual(missing.status, 404);
+      // dashboard HTML has no unresolved placeholders and references the external files
+      const dash = await c.get('/');
+      assert.ok(!/\{\{[A-Z_]+\}\}/.test(dash.text), 'no unresolved placeholders in dashboard HTML');
+      assert.ok(dash.text.includes('href="/static/dashboard.css"'), 'stylesheet linked');
+      assert.ok(dash.text.includes('src="/static/dashboard.js"'), 'script linked');
+      // landing page at /landing links to the dashboard at /
+      const landing = await c.get('/landing');
+      assert.strictEqual(landing.status, 200);
+      assert.ok(landing.text.includes('Ntando Deploy'));
+      assert.ok(landing.text.includes('href="/"'), 'landing links to dashboard at /');
+      assert.ok(landing.text.includes('href="/static/landing.css"'));
+      const landingCss = await c.get('/static/landing.css');
+      assert.strictEqual(landingCss.status, 200);
+      assert.ok(/text\/css/.test(landingCss.headers.get('content-type')));
+      // server.js no longer embeds the big dashboard <style> block
+      const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.ok(!serverSrc.includes('<style>'), 'server.js has no embedded <style> block');
+      assert.ok(!serverSrc.includes('id="login-form"'), 'server.js has no embedded dashboard markup');
     });
 
     await test('ROOT_APP=rootapp: app served at /, dashboard + API under /_deploy, /apps/<slug>/ still works', async () => {
@@ -808,7 +850,8 @@ function createMockPanel() {
           const d = await anon.get(p);
           assert.strictEqual(d.status, 200, p);
           assert.ok(d.text.includes('id="login-form"'), p + ' shows login');
-          assert.ok(d.text.includes('var BASE = "/_deploy"'), p + ' embeds BASE=/_deploy');
+          assert.ok(d.text.includes('window.ND_BASE = "/_deploy"'), p + ' embeds BASE=/_deploy');
+          assert.ok(d.text.includes('/_deploy/static/dashboard.css'), p + ' loads stylesheet via /_deploy/static/');
         }
         const unauth = await anon.get('/_deploy/api/apps');
         assert.strictEqual(unauth.status, 401, '/_deploy/api/* requires auth');
@@ -836,6 +879,20 @@ function createMockPanel() {
         assert.strictEqual(st.json.rootApp, 'rootapp');
         assert.strictEqual(st.json.active, true);
         assert.strictEqual(st.json.envRootApp, 'rootapp');
+
+        // 3b. static assets + landing live under /_deploy when ROOT_APP is active
+        const dcss = await anon.get('/_deploy/static/dashboard.css');
+        assert.strictEqual(dcss.status, 200, 'dashboard.css via /_deploy/static/');
+        assert.ok(/text\/css/.test(dcss.headers.get('content-type')));
+        const djs = await anon.get('/_deploy/static/dashboard.js');
+        assert.strictEqual(djs.status, 200);
+        const dlanding = await anon.get('/_deploy/landing');
+        assert.strictEqual(dlanding.status, 200);
+        assert.ok(dlanding.text.includes('href="/_deploy/"'), 'landing links to dashboard at /_deploy/');
+        assert.ok(dlanding.text.includes('href="/_deploy/static/landing.css"'));
+        // /static/* is NOT the deploy server's under ROOT_APP - it belongs to the root app
+        const rootStatic = await anon.get('/static/anything');
+        assert.ok(rootStatic.status === 200 && rootStatic.text.includes('ROOT APP HOME'), '/static/* goes to the root app');
 
         // 4. /healthz still works
         const hz = await anon.get('/healthz');
