@@ -1003,7 +1003,7 @@ function rewriteSrcset(value, prefix) {
 /** Client-side shim injected into <head>: patches fetch, XHR, EventSource, WebSocket and history. */
 function baseShimScript(prefix) {
   const p = JSON.stringify(prefix);
-  return '<script>(function(){var P=' + p + ';if(!P)return;' +
+  return '<meta http-equiv="Cache-Control" content="no-store"><script>(function(){var P=' + p + ';if(!P)return;' +
     'function fix(u){try{if(typeof u!=="string"||u.charAt(0)!=="/"||u.charAt(1)==="/")return u;' +
     'if(u===P||u.indexOf(P+"/")===0||u.indexOf("/apps/")===0||u.indexOf("/_deploy")===0)return u;' +
     'return P+u;}catch(e){return u;}}' +
@@ -1013,6 +1013,14 @@ function baseShimScript(prefix) {
     'try{if(window.EventSource){var oe=window.EventSource;var NE=function(u,c){return new oe(fix(u),c);};NE.prototype=oe.prototype;NE.CONNECTING=oe.CONNECTING;NE.OPEN=oe.OPEN;NE.CLOSED=oe.CLOSED;window.EventSource=NE;}}catch(e){}' +
     'try{if(window.WebSocket){var ow=window.WebSocket;var NW=function(u,p){try{if(typeof u==="string"&&u.charAt(0)==="/"&&u.charAt(1)!=="/"){var s=(location.protocol==="https:"?"wss://":"ws://")+location.host+fix(u);u=s;}else if(typeof u==="string"&&(u.indexOf("ws://")===0||u.indexOf("wss://")===0)){try{var pu=new URL(u);if(pu.host===location.host)pu.pathname=fix(pu.pathname);u=pu.toString();}catch(e){}}}catch(e){}return p===undefined?new ow(u):new ow(u,p);};NW.prototype=ow.prototype;NW.CONNECTING=ow.CONNECTING;NW.OPEN=ow.OPEN;NW.CLOSING=ow.CLOSING;NW.CLOSED=ow.CLOSED;window.WebSocket=NW;}}catch(e){}' +
     'try{var ph=history.pushState,rh=history.replaceState;history.pushState=function(s,t,u){if(u!==undefined&&u!==null)u=fix(String(u));return ph.call(this,s,t,u);};history.replaceState=function(s,t,u){if(u!==undefined&&u!==null)u=fix(String(u));return rh.call(this,s,t,u);};}catch(e){}' +
+    '})();' +
+    // Extra patches: <img>.src, setAttribute, innerHTML and style.backgroundImage with root-absolute URLs.
+    '(function(){var P=' + p + ';if(!P)return;' +
+    'function fix(v){return (typeof v==="string"&&v.charAt(0)==="/"&&v.charAt(1)!=="/"&&v.indexOf("/apps/")!==0&&v.indexOf("/_deploy")!==0)?P+v:v;}' +
+    'try{var d=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");if(d&&d.set){Object.defineProperty(HTMLImageElement.prototype,"src",{get:d.get,set:function(v){d.set.call(this,fix(v));},configurable:true});}}catch(e){}' +
+    'try{var os=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(/^(src|href|poster|action)$/i.test(n))v=fix(v);return os.call(this,n,v);};}catch(e){}' +
+    'try{var ih=Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML");if(ih&&ih.set){Object.defineProperty(Element.prototype,"innerHTML",{get:ih.get,set:function(v){if(typeof v==="string"){v=v.replace(/(\\b(?:src|href|poster|action)\\s*=\\s*["\\x27])\\/(?!\\/|apps\\/|_deploy)/gi,"$1"+P+"/").replace(/url\\((["\\x27]?)\\/(?!\\/|apps\\/|_deploy)/gi,"url($1"+P+"/");}ih.set.call(this,v);},configurable:true});}}catch(e){}' +
+    'try{var bg=Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype,"backgroundImage");if(bg&&bg.set){Object.defineProperty(CSSStyleDeclaration.prototype,"backgroundImage",{get:bg.get,set:function(v){if(typeof v==="string")v=v.replace(/url\\((["\\x27]?)\\/(?!\\/|apps\\/|_deploy)/gi,"url($1"+P+"/");bg.set.call(this,v);},configurable:true});}}catch(e){}' +
     '})();</script>';
 }
 

@@ -770,7 +770,7 @@ function createMockPanel() {
         assert.ok(html.includes('href="/apps/rootassumer/already"'), 'own prefix not doubled');
         assert.ok(html.includes('fetch("/api/ping")'), 'inline script text not touched by HTML rewriter (shim handles it)');
         // shim injected right after <head>
-        assert.ok(/<head><script>\(function\(\)\{var P="\/apps\/rootassumer"/.test(html), 'shim injected after <head>');
+        assert.ok(/<head>(?:<meta[^>]*>)?<script>\(function\(\)\{var P="\/apps\/rootassumer"/.test(html), 'shim injected after <head>');
         for (const needle of ['window.fetch', 'XMLHttpRequest.prototype.open', 'window.EventSource', 'window.WebSocket', 'history.pushState', 'history.replaceState']) {
           assert.ok(html.includes(needle), 'shim patches ' + needle);
         }
@@ -862,7 +862,7 @@ function createMockPanel() {
         assert.strictEqual(sp.status, 200);
         assert.ok(sp.text.includes('href="/apps/staticra/style.css"'), 'static html href rewritten');
         assert.ok(sp.text.includes('src="/apps/staticra/a.png"'), 'static html src rewritten');
-        assert.ok(/<head><script>\(function\(\)\{var P="\/apps\/staticra"/.test(sp.text), 'static shim injected');
+        assert.ok(/<head>(?:<meta[^>]*>)?<script>\(function\(\)\{var P="\/apps\/staticra"/.test(sp.text), 'static shim injected');
         const scss = await cr.get('/apps/staticra/style.css');
         assert.strictEqual(scss.status, 200);
         assert.ok(scss.text.includes('url(/apps/staticra/bg.png)'), 'static css url rewritten: ' + scss.text);
