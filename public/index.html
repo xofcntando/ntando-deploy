@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ntando Deploy — self-hosted app &amp; bot deployment</title>
+<meta name="description" content="Ntando Deploy is a zero-dependency Node.js deployment server: deploy static sites, Node apps and bots from a zip or Git URL, watch live logs, and mirror everything to your panel storage.">
+<link rel="stylesheet" href="{{BASE}}/static/landing.css">
+</head>
+<body data-base="{{BASE}}">
+<div class="glow glow-a"></div>
+<div class="glow glow-b"></div>
+
+<header class="nav">
+  <a class="brand" href="{{BASE}}/landing">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="34" height="34" role="img" aria-label="Ntandomods mark">
+        <defs>
+          <linearGradient id="nd-g1" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffb347"/>
+            <stop offset="0.55" stop-color="#ff8a1f"/>
+            <stop offset="1" stop-color="#e8590c"/>
+          </linearGradient>
+        </defs>
+        <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#nd-g1)"/>
+        <path d="M19 45V19h6.4l13.2 17.6V19H45v26h-6.4L25.4 27.4V45z" fill="#140b02"/>
+        <circle cx="49" cy="15" r="6" fill="#ffe2b8"/>
+      </svg>
+    </span>
+    <span class="brand-text">Ntando <b>Deploy</b></span>
+    <span class="brand-by">by Ntandomods</span>
+  </a>
+  <nav class="nav-links">
+    <a href="#features">Features</a>
+    <a href="#deploy">Deploy</a>
+    <a href="#storage">Storage</a>
+    <a class="btn primary" href="{{BASE}}/">Open dashboard</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="eyebrow"><span class="dot"></span> Self-hosted · zero dependencies · Node.js 18+</div>
+    <h1>Ship web apps &amp; bots<br><span class="grad">straight from your panel.</span></h1>
+    <p class="lede">
+      <strong>Ntando Deploy</strong> is a tiny Node.js deployment server that runs on your own Pterodactyl / X Systems
+      server. Upload a zip or point at a Git repo, and it supervises your app, proxies it on your single public port,
+      streams its logs, and mirrors everything to your panel storage.
+    </p>
+    <div class="cta">
+      <a class="btn primary big" href="{{BASE}}/">Open dashboard <span aria-hidden="true">→</span></a>
+      <a class="btn big" href="#deploy">How it works</a>
+    </div>
+    <div class="hero-note">
+      Dashboard lives at <code>{{BASE}}/</code> — sign in with your <code>ADMIN_PASSWORD</code>.
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <h2 class="section-title">Everything you need to run apps on one port</h2>
+    <div class="grid">
+      <article class="card">
+        <div class="ico">⚡</div>
+        <h3>Deploy any way</h3>
+        <p>Upload a <code>.zip</code> or <code>.tar.gz</code> (unzipped in pure JS, no <code>unzip</code> binary), clone a Git URL with an optional branch, or start from a starter template: static site, Node HTTP server, WhatsApp bot stub.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🔀</div>
+        <h3>One public port</h3>
+        <p>Static apps are served directly and Node/bot apps are reverse-proxied at <code>/apps/&lt;slug&gt;/</code> with WebSocket upgrades, streaming and SSE. Set <code>DEPLOY_DOMAIN</code> for per-app subdomains, or <code>ROOT_APP</code> to put one app at <code>/</code>.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🛡️</div>
+        <h3>Process supervisor</h3>
+        <p>Start, stop and restart apps from the dashboard. Crashed apps auto-restart with backoff (max 5 in 5 minutes), and stop gracefully with <code>SIGTERM</code> then <code>SIGKILL</code>.</p>
+      </article>
+      <article class="card">
+        <div class="ico">📜</div>
+        <h3>Live logs</h3>
+        <p>Every app's stdout/stderr is captured into a 500-line ring buffer, readable from the API and streamed live to the dashboard over Server-Sent Events.</p>
+      </article>
+      <article class="card">
+        <div class="ico">🔐</div>
+        <h3>Locked down</h3>
+        <p>Password login sets a signed HttpOnly cookie (secret persisted in <code>data/secret</code>), plus a bearer <code>DEPLOY_TOKEN</code> for API clients. Health check at <code>/healthz</code>.</p>
+      </article>
+      <article class="card">
+        <div class="ico">☁️</div>
+        <h3>Panel storage mirror</h3>
+        <p>With your panel client API key set, <code>data/apps.json</code> and each app's files are zipped to <code>PANEL_DIR</code> on a loop and on deploy/stop, then restored on boot after a wipe — newer wins, existing local files are kept.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="deploy" class="section">
+    <div class="split">
+      <div>
+        <h2 class="section-title left">From zero to running in a minute</h2>
+        <ol class="steps">
+          <li><b>Upload</b> the Ntando Deploy files to your panel Node.js server and set the startup file to <code>server.js</code>.</li>
+          <li><b>Set</b> <code>ADMIN_PASSWORD</code> (and optionally <code>ROOT_APP</code>, <code>DEPLOY_DOMAIN</code>, <code>PANEL_*</code>) in the panel's environment variables.</li>
+          <li><b>Open</b> the allocated port, sign in, create an app from a template or deploy a zip / Git URL.</li>
+          <li><b>Visit</b> <code>/apps/&lt;slug&gt;/</code> — or the site root if that app is your <code>ROOT_APP</code>.</li>
+        </ol>
+      </div>
+      <pre class="code"><span class="c"># on the panel Node.js server</span>
+export ADMIN_PASSWORD=<span class="s">"a-long-random-password"</span>
+export PORT=<span class="n">3000</span>
+
+<span class="c"># optional: one app at / , dashboard at /_deploy</span>
+export ROOT_APP=<span class="s">ladybug-cloud</span>
+
+<span class="c"># optional: mirror data to panel storage</span>
+export PANEL_URL=<span class="s">https://panel.example.com</span>
+export PANEL_API_KEY=<span class="s">ptlc_...</span>
+export PANEL_SERVER_ID=<span class="s">f2d2f22c</span>
+export PANEL_DIR=<span class="s">/deploy</span>
+
+node server.js</pre>
+    </div>
+  </section>
+
+  <section id="storage" class="section">
+    <div class="banner">
+      <div>
+        <h2>Local disk is primary. The panel is your safety net.</h2>
+        <p>Apps live in <code>apps/&lt;slug&gt;/</code> and metadata in <code>data/apps.json</code>. The panel mirror is a backup for wiped disks — a panel server is not object storage, so don't rely on it as the only copy.</p>
+      </div>
+      <a class="btn primary" href="{{BASE}}/">Open dashboard</a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span class="brand small">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="20" height="20" role="img" aria-label="Ntandomods mark">
+        <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#nd-g1)"/>
+        <path d="M19 45V19h6.4l13.2 17.6V19H45v26h-6.4L25.4 27.4V45z" fill="#140b02"/>
+      </svg>
+    </span>
+    <span>Ntando Deploy</span>
+  </span>
+  <span class="muted">Self-hosted Node.js deployment server · built by Ntandomods</span>
+</footer>
+</body>
+</html>
