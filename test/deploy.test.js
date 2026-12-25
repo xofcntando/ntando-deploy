@@ -708,6 +708,169 @@ function createMockPanel() {
       assert.ok(page.text.includes('local-kept'), 'existing local app dir was not overwritten by remote zip');
     });
 
+    /* ---------------- base-path rewriting under /apps/<slug>/ ---------------- */
+    await test('base-path rewriting: HTML/CSS/redirects get /apps/<slug> prefix and client shim is injected', async () => {
+      const TMPB = path.join(TMP, 'baserewrite');
+      const DATAB = path.join(TMPB, 'data');
+      const APPSB = path.join(TMPB, 'apps');
+      const PORTB = await freePort();
+      const prB = await freePort();
+      const childB = startServer({
+        PORT: String(PORTB), BIND: '127.0.0.1', ADMIN_PASSWORD,
+        DATA_DIR: DATAB, APPS_DIR: APPSB, PORT_RANGE: `${prB}-${prB + 20}`,
+      });
+      try {
+        await waitForPort(PORTB);
+        const cb = makeClient(`http://127.0.0.1:${PORTB}`);
+        await cb.post('/api/login', { password: ADMIN_PASSWORD });
+        const created = await cb.post('/api/apps', { name: 'Root Assumer', slug: 'rootassumer', type: 'node', template: 'node', autoRestart: true });
+        assert.strictEqual(created.status, 201, created.text);
+        const app = created.json.app;
+        assert.strictEqual(app.baseRewrite, true, 'baseRewrite defaults on');
+        const indexJs = [
+          "const http = require('http');",
+          "const PORT = Number(process.env.PORT) || 3000;",
+          "const HTML = '<!doctype html><html><head><title>RA</title><link rel=\"stylesheet\" href=\"/css/app.css\"><style>.bg{background:url(/img/bg.png)}</style></head>' +",
+          "  '<body style=\"background:url(\\'/img/inline.png\\')\">' +",
+          "  '<a href=\"/next\">go</a><img src=\"/img/logo.png\" srcset=\"/img/a.png 1x, /img/b.png 2x\"><form action=\"/submit\"></form>' +",
+          "  '<a href=\"//cdn.example.com/x.js\">cdn</a><a href=\"/apps/other/x\">other</a><a href=\"/_deploy/x\">dep</a><a href=\"/apps/rootassumer/already\">already</a>' +",
+          "  '<img poster=\"/img/poster.jpg\">' +",
+          "  '<script>fetch(\"/api/ping\").then(r=>r.json()).then(j=>{document.title=j.ok?\"ok\":\"no\";});</script></body></html>';",
+          "http.createServer((req, res) => {",
+          "  if (req.url === '/api/ping') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, url: req.url })); }",
+          "  if (req.url === '/next') { res.writeHead(302, { Location: '/landed' }); return res.end(); }",
+          "  if (req.url === '/css/app.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end('body{background:url(/img/cssbg.png)} .x{background:url(//cdn/x.png)}'); }",
+          "  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });",
+          "  res.end(HTML);",
+          "}).listen(PORT, '0.0.0.0');",
+        ].join('\n');
+        const dep = await cb.post(`/api/apps/${app.id}/deploy`, zip.createZip([{ name: 'index.js', data: indexJs }]), { headers: { 'Content-Type': 'application/octet-stream' } });
+        assert.strictEqual(dep.status, 200, dep.text);
+
+        // Wait for the app to answer through the proxy.
+        let page;
+        for (let i = 0; i < 40; i++) {
+          page = await cb.get('/apps/rootassumer/');
+          if (page.status === 200 && page.text.includes('RA')) break;
+          await sleep(150);
+        }
+        assert.strictEqual(page.status, 200, page.text.slice(0, 120));
+        const html = page.text;
+        assert.ok(html.includes('href="/apps/rootassumer/css/app.css"'), 'href rewritten: ' + html.slice(0, 200));
+        assert.ok(html.includes('src="/apps/rootassumer/img/logo.png"'), 'src rewritten');
+        assert.ok(html.includes('action="/apps/rootassumer/submit"'), 'action rewritten');
+        assert.ok(html.includes('poster="/apps/rootassumer/img/poster.jpg"'), 'poster rewritten');
+        assert.ok(html.includes('href="/apps/rootassumer/next"'), 'anchor href rewritten');
+        assert.ok(html.includes('srcset="/apps/rootassumer/img/a.png 1x, /apps/rootassumer/img/b.png 2x"'), 'srcset rewritten');
+        assert.ok(html.includes('url(/apps/rootassumer/img/bg.png)'), 'inline <style> url() rewritten');
+        assert.ok(html.includes("url('/apps/rootassumer/img/inline.png')"), 'style attr url() rewritten');
+        assert.ok(html.includes('href="//cdn.example.com/x.js"'), 'protocol-relative URL untouched');
+        assert.ok(html.includes('href="/apps/other/x"'), 'already-prefixed /apps/ untouched');
+        assert.ok(html.includes('href="/_deploy/x"'), '/_deploy untouched');
+        assert.ok(html.includes('href="/apps/rootassumer/already"'), 'own prefix not doubled');
+        assert.ok(html.includes('fetch("/api/ping")'), 'inline script text not touched by HTML rewriter (shim handles it)');
+        // shim injected right after <head>
+        assert.ok(/<head><script>\(function\(\)\{var P="\/apps\/rootassumer"/.test(html), 'shim injected after <head>');
+        for (const needle of ['window.fetch', 'XMLHttpRequest.prototype.open', 'window.EventSource', 'window.WebSocket', 'history.pushState', 'history.replaceState']) {
+          assert.ok(html.includes(needle), 'shim patches ' + needle);
+        }
+        // Content-Length matches the rewritten body
+        assert.strictEqual(Number(page.headers.get('content-length')), Buffer.byteLength(html), 'Content-Length recomputed');
+
+        // CSS response rewritten
+        const css = await cb.get('/apps/rootassumer/css/app.css');
+        assert.strictEqual(css.status, 200);
+        assert.ok(/text\/css/.test(css.headers.get('content-type')));
+        assert.ok(css.text.includes('url(/apps/rootassumer/img/cssbg.png)'), 'css url() rewritten: ' + css.text);
+        assert.ok(css.text.includes('url(//cdn/x.png)'), 'protocol-relative css url untouched');
+        assert.strictEqual(Number(css.headers.get('content-length')), Buffer.byteLength(css.text));
+
+        // JSON API proxied untouched
+        const ping = await cb.get('/apps/rootassumer/api/ping');
+        assert.strictEqual(ping.status, 200);
+        assert.deepStrictEqual(ping.json, { ok: true, url: '/api/ping' });
+
+        // Redirect Location rewritten
+        const redir = await cb.get('/apps/rootassumer/next');
+        assert.strictEqual(redir.status, 302);
+        assert.strictEqual(redir.headers.get('location'), '/apps/rootassumer/landed', 'Location rewritten');
+
+        // Per-app opt-out: baseRewrite=false disables rewriting
+        const off = await cb.req('PATCH', `/api/apps/${app.id}`, { body: { baseRewrite: false } });
+        assert.strictEqual(off.status, 200);
+        assert.strictEqual(off.json.app.baseRewrite, false);
+        const raw = await cb.get('/apps/rootassumer/');
+        assert.ok(raw.text.includes('href="/css/app.css"'), 'opt-out leaves HTML untouched');
+        assert.ok(!raw.text.includes('var P="/apps/rootassumer"'), 'opt-out injects no shim');
+        const rawRedir = await cb.get('/apps/rootassumer/next');
+        assert.strictEqual(rawRedir.headers.get('location'), '/landed', 'opt-out leaves Location untouched');
+        // re-enable for root-app check below
+        await cb.req('PATCH', `/api/apps/${app.id}`, { body: { baseRewrite: true } });
+      } finally {
+        await stopServer(childB);
+      }
+    });
+
+    await test('base-path rewriting is skipped for the ROOT_APP (paths untouched at /) and for static apps under /apps/<slug>/ it applies', async () => {
+      const TMPR = path.join(TMP, 'baserewrite-root');
+      const DATAR = path.join(TMPR, 'data');
+      const APPSR = path.join(TMPR, 'apps');
+      const PORTR = await freePort();
+      const prR = await freePort();
+      const childR = startServer({
+        PORT: String(PORTR), BIND: '127.0.0.1', ADMIN_PASSWORD,
+        DATA_DIR: DATAR, APPS_DIR: APPSR, PORT_RANGE: `${prR}-${prR + 20}`,
+        ROOT_APP: 'rootapp',
+      });
+      try {
+        await waitForPort(PORTR);
+        const cr = makeClient(`http://127.0.0.1:${PORTR}`);
+        await cr.post('/api/login', { password: ADMIN_PASSWORD });
+        const created = await cr.post('/api/apps', { name: 'Root App', slug: 'rootapp', type: 'node', template: 'node', autoRestart: true });
+        assert.strictEqual(created.status, 201, created.text);
+        const app = created.json.app;
+        const indexJs = "const http=require('http');http.createServer((req,res)=>{if(req.url==='/redir'){res.writeHead(302,{Location:'/next'});return res.end();}res.writeHead(200,{'Content-Type':'text/html'});res.end('<html><head><link rel=\"stylesheet\" href=\"/css/app.css\"></head><body>ROOTAPP</body></html>');}).listen(Number(process.env.PORT)||3000,'0.0.0.0');";
+        // Once the app exists ROOT_APP is active: deploy through /_deploy/api/*.
+        const crd = makeClient(`http://127.0.0.1:${PORTR}`);
+        await crd.post('/_deploy/api/login', { password: ADMIN_PASSWORD });
+        const dep = await crd.post(`/_deploy/api/apps/${app.id}/deploy`, zip.createZip([{ name: 'index.js', data: indexJs }]), { headers: { 'Content-Type': 'application/octet-stream' } });
+        assert.strictEqual(dep.status, 200, dep.text);
+        let home;
+        for (let i = 0; i < 40; i++) {
+          home = await cr.get('/');
+          if (home.status === 200 && home.text.includes('ROOTAPP')) break;
+          await sleep(150);
+        }
+        assert.strictEqual(home.status, 200);
+        assert.ok(home.text.includes('href="/css/app.css"'), 'ROOT_APP HTML is NOT rewritten at /');
+        assert.ok(!home.text.includes('/apps/rootapp/css/app.css'), 'no prefix added for ROOT_APP');
+        assert.ok(!home.text.includes('var P="/apps/rootapp"'), 'no shim injected for ROOT_APP');
+        const redir = await cr.get('/redir');
+        assert.strictEqual(redir.status, 302);
+        assert.strictEqual(redir.headers.get('location'), '/next', 'ROOT_APP Location untouched');
+
+        // static app under /apps/<slug>/ gets rewritten HTML/CSS
+        const st = await crd.post('/_deploy/api/apps', { name: 'Static Root Assumer', slug: 'staticra', type: 'static', template: 'blank' });
+        assert.strictEqual(st.status, 201, st.text);
+        const sid = st.json.app.id;
+        const sdep = await crd.post(`/_deploy/api/apps/${sid}/deploy`, zip.createZip([
+          { name: 'index.html', data: '<html><head><link rel="stylesheet" href="/style.css"></head><body><img src="/a.png"></body></html>' },
+          { name: 'style.css', data: 'body{background:url(/bg.png)}' },
+        ]), { headers: { 'Content-Type': 'application/octet-stream' } });
+        assert.strictEqual(sdep.status, 200, sdep.text);
+        const sp = await cr.get('/apps/staticra/');
+        assert.strictEqual(sp.status, 200);
+        assert.ok(sp.text.includes('href="/apps/staticra/style.css"'), 'static html href rewritten');
+        assert.ok(sp.text.includes('src="/apps/staticra/a.png"'), 'static html src rewritten');
+        assert.ok(/<head><script>\(function\(\)\{var P="\/apps\/staticra"/.test(sp.text), 'static shim injected');
+        const scss = await cr.get('/apps/staticra/style.css');
+        assert.strictEqual(scss.status, 200);
+        assert.ok(scss.text.includes('url(/apps/staticra/bg.png)'), 'static css url rewritten: ' + scss.text);
+      } finally {
+        await stopServer(childR);
+      }
+    });
+
     /* ---------------- ROOT_APP ---------------- */
     await test('ROOT_APP unset: dashboard stays at / and API at /api/*', async () => {
       const dash = await c.get('/');
