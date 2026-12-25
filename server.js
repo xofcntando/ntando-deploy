@@ -32,6 +32,7 @@ const panel = require('./lib/panel');
 
 /* ------------------------------------------------------------------ config */
 const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT) || 3000;
 const BIND = process.env.BIND || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
@@ -1265,599 +1266,65 @@ async function handleApi(req, res, url) {
   return sendError(res, 404, 'not found');
 }
 
-/* ------------------------------------------------------------------ dashboard UI */
-function renderUI(authed) {
-  const BASE = deployBase();
-  const loginView = `
-  <section id="login-view" class="login-wrap">
-    <form id="login-form" class="card login-card">
-      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
-      <p class="muted">Sign in to manage apps, deploys and logs.</p>
-      <label for="login-password">Admin password</label>
-      <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="ADMIN_PASSWORD" required>
-      <button type="submit" class="btn primary" id="login-btn">Sign in</button>
-      <div id="login-error" class="error" role="alert"></div>
-    </form>
-  </section>`;
+/* ------------------------------------------------------------------ dashboard UI (public/ files) */
+const templateCache = new Map(); // file -> { mtimeMs, size, text }
 
-  const dashView = `
-  <div id="dash-view">
-    <header class="topbar">
-      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
-      <div class="top-actions">
-        <span id="storage-pill" class="pill grey" title="Panel storage">storage: ...</span>
-        <button class="btn ghost" id="refresh-btn" title="Refresh">Refresh</button>
-        <button class="btn ghost" id="logout-btn">Logout</button>
-      </div>
-    </header>
-
-    <main class="layout">
-      <section class="card storage-card">
-        <div class="row between">
-          <div>
-            <h2>Panel storage</h2>
-            <div id="storage-info" class="muted small">Checking...</div>
-          </div>
-          <button class="btn" id="sync-btn">Sync now</button>
-        </div>
-        <div id="storage-msg" class="muted small"></div>
-      </section>
-
-      <section class="card">
-        <div class="row between wrap">
-          <div>
-            <h2>Root app</h2>
-            <div id="rootapp-info" class="muted small">Serve one app at the site root (/); the dashboard moves to /_deploy. Leave empty for the dashboard at /.</div>
-          </div>
-        </div>
-        <div class="row gap">
-          <input id="rootapp-input" placeholder="app slug (e.g. ladybug-cloud) - empty disables">
-          <button class="btn primary" id="btn-save-rootapp" type="button">Save</button>
-        </div>
-        <div id="rootapp-msg" class="muted small"></div>
-      </section>
-
-      <section class="card">
-        <h2>New app</h2>
-        <form id="create-form" class="form-grid">
-          <div class="field">
-            <label for="new-name">Name</label>
-            <input id="new-name" placeholder="My Site" required>
-          </div>
-          <div class="field">
-            <label for="new-type">Type</label>
-            <select id="new-type">
-              <option value="static">static</option>
-              <option value="node">node</option>
-              <option value="bot">bot</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="new-template">Starter template</label>
-            <select id="new-template">
-              <option value="static">Static site</option>
-              <option value="node">Node HTTP server</option>
-              <option value="bot">WhatsApp bot stub</option>
-              <option value="blank">Blank</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="new-command">Command (node/bot)</label>
-            <input id="new-command" placeholder="node index.js">
-          </div>
-          <div class="field checkbox-field">
-            <label><input id="new-autorestart" type="checkbox" checked> Auto restart on crash</label>
-          </div>
-          <div class="field submit-field">
-            <button class="btn primary" type="submit">Create app</button>
-          </div>
-        </form>
-        <div id="create-error" class="error"></div>
-      </section>
-
-      <section class="card">
-        <div class="row between">
-          <h2>Apps</h2>
-          <span id="app-count" class="muted small"></span>
-        </div>
-        <div id="app-list" class="app-list"><div class="muted">Loading...</div></div>
-      </section>
-
-      <section class="card" id="detail-card" hidden>
-        <div class="row between wrap">
-          <div>
-            <h2 id="detail-title">App</h2>
-            <div id="detail-meta" class="muted small"></div>
-          </div>
-          <div class="btn-row" id="detail-actions">
-            <button class="btn" id="btn-start">Start</button>
-            <button class="btn" id="btn-stop">Stop</button>
-            <button class="btn" id="btn-restart">Restart</button>
-            <a class="btn" id="btn-open" target="_blank" rel="noopener">Open</a>
-            <button class="btn danger" id="btn-delete">Delete</button>
-          </div>
-        </div>
-
-        <div class="detail-grid">
-          <div>
-            <h3>Deploy</h3>
-            <div class="deploy-box">
-              <label for="zip-file">Upload zip / tar.gz</label>
-              <div class="row gap">
-                <input id="zip-file" type="file" accept=".zip,.gz,.tgz,.tar.gz">
-                <button class="btn primary" id="btn-zip-deploy">Deploy zip</button>
-              </div>
-              <div class="muted small">Files are extracted into apps/&lt;slug&gt; (a single top-level folder is stripped).</div>
-            </div>
-            <div class="deploy-box">
-              <label for="git-url">Deploy from Git URL</label>
-              <input id="git-url" placeholder="https://github.com/user/repo.git">
-              <div class="row gap">
-                <input id="git-branch" placeholder="branch (optional)">
-                <button class="btn" id="btn-git-deploy">Clone &amp; deploy</button>
-              </div>
-            </div>
-            <div id="deploy-msg" class="muted small"></div>
-          </div>
-
-          <div>
-            <h3>Environment</h3>
-            <textarea id="env-editor" rows="6" spellcheck="false" placeholder="KEY=VALUE&#10;ANOTHER=value"></textarea>
-            <div class="row gap">
-              <button class="btn primary" id="btn-save-env">Save env</button>
-              <span id="env-msg" class="muted small"></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="logs-head">
-          <h3>Logs</h3>
-          <div class="row gap">
-            <span id="log-live" class="pill grey">live: off</span>
-            <button class="btn ghost small-btn" id="btn-clear-logs">Clear view</button>
-          </div>
-        </div>
-        <pre id="log-view" class="logs"></pre>
-      </section>
-    </main>
-  </div>`;
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ntando Deploy</title>
-<style>
-:root { --bg: #0b0d10; --panel: #14181e; --panel2: #1a1f27; --border: #252c37; --text: #f3f4f6; --muted: #9ca3af; --accent: #ff8a1f; --accent2: #f59e0b; --danger: #ef4444; --green: #22c55e; --red: #ef4444; --grey: #6b7280; }
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; font-size: 15px; }
-h1, h2, h3 { margin: 0 0 10px; font-weight: 650; }
-h2 { font-size: 1.05rem; }
-h3 { font-size: .92rem; color: #e5e7eb; margin-top: 14px; }
-a { color: var(--accent); }
-.muted { color: var(--muted); }
-.small { font-size: .82rem; }
-.error { color: #fca5a5; font-size: .85rem; min-height: 1.1em; margin-top: 8px; }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; letter-spacing: .2px; }
-.brand b { color: var(--accent); font-weight: 750; }
-.brand-dot { width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: 0 0 18px rgba(255,138,31,.8); display: inline-block; }
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
-.btn { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 9px; padding: 8px 14px; font-size: .86rem; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: border-color .15s, background .15s; white-space: nowrap; }
-.btn:hover { border-color: var(--accent); background: #202631; }
-.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1206; border-color: transparent; font-weight: 700; }
-.btn.primary:hover { filter: brightness(1.08); }
-.btn.danger { border-color: rgba(239,68,68,.5); color: #fca5a5; }
-.btn.danger:hover { background: rgba(239,68,68,.15); border-color: var(--danger); }
-.btn.ghost { background: transparent; }
-.btn.small-btn { padding: 5px 10px; font-size: .78rem; }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
-input, select, textarea { width: 100%; background: #0e1116; border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 9px 11px; font-size: .9rem; font-family: inherit; outline: none; }
-input:focus, select:focus, textarea:focus { border-color: var(--accent); }
-textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .82rem; }
-label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 5px; }
-.row { display: flex; align-items: center; }
-.row.between { justify-content: space-between; }
-.row.wrap { flex-wrap: wrap; gap: 10px; }
-.row.gap { gap: 8px; margin-top: 8px; }
-.row.gap > input { flex: 1; min-width: 0; }
-.pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: .74rem; font-weight: 650; letter-spacing: .2px; }
-.pill.green { background: rgba(34,197,94,.15); color: #86efac; }
-.pill.grey { background: rgba(107,114,128,.18); color: #cbd5e1; }
-.pill.red { background: rgba(239,68,68,.16); color: #fca5a5; }
-.pill.amber { background: rgba(245,158,11,.16); color: #fcd34d; }
-.pill.orange { background: rgba(255,138,31,.16); color: #ffb057; }
-.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
-.login-card { width: 100%; max-width: 380px; }
-.login-card .brand { margin-bottom: 8px; font-size: 1.35rem; }
-.login-card label { margin-top: 16px; }
-.login-card button { width: 100%; margin-top: 14px; padding: 11px; }
-.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: rgba(11,13,16,.92); position: sticky; top: 0; z-index: 10; backdrop-filter: blur(8px); flex-wrap: wrap; }
-.top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.layout { max-width: 1080px; margin: 0 auto; padding: 18px 16px 60px; }
-.form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
-.checkbox-field label { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .86rem; margin: 0; padding-bottom: 9px; }
-.checkbox-field input { width: auto; }
-.submit-field { display: flex; justify-content: flex-end; }
-.submit-field .btn { width: 100%; padding: 10px; }
-.app-list { display: flex; flex-direction: column; gap: 10px; }
-.app-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: var(--panel2); border: 1px solid var(--border); border-radius: 11px; cursor: pointer; flex-wrap: wrap; }
-.app-row:hover, .app-row.active { border-color: var(--accent); }
-.app-main { min-width: 0; }
-.app-name { font-weight: 650; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.app-sub { color: var(--muted); font-size: .78rem; margin-top: 3px; word-break: break-all; }
-.app-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 6px; }
-.deploy-box { background: var(--panel2); border: 1px solid var(--border); border-radius: 11px; padding: 12px; margin-bottom: 10px; }
-.logs-head { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
-.logs-head h3 { margin: 0; }
-.logs { background: #07090c; border: 1px solid var(--border); border-radius: 11px; padding: 12px; height: 280px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; }
-.log-stdout { color: #d1d5db; }
-.log-stderr { color: #fca5a5; }
-.log-system { color: #fbbf24; }
-@media (max-width: 760px) {
-  .form-grid { grid-template-columns: 1fr; }
-  .detail-grid { grid-template-columns: 1fr; }
-  .topbar { padding: 12px 14px; }
-  .layout { padding: 12px 10px 50px; }
-  .card { padding: 14px; border-radius: 12px; }
-  .app-actions { width: 100%; }
-  .btn { padding: 9px 12px; }
+/** Read a UI template from public/ (cached in memory, re-read when the file changes). */
+function readTemplate(name) {
+  const file = path.join(PUBLIC_DIR, name);
+  const st = fs.statSync(file);
+  const hit = templateCache.get(name);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.text;
+  const text = fs.readFileSync(file, 'utf8');
+  templateCache.set(name, { mtimeMs: st.mtimeMs, size: st.size, text });
+  return text;
 }
-</style>
-</head>
-<body>
-${authed ? dashView : loginView}
-<script>
-(function () {
-  var AUTHED = ${authed ? 'true' : 'false'};
-  var BASE = ${JSON.stringify(BASE)};
-  function $(id) { return document.getElementById(id); }
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
-  }
-  function api(path, opts) {
-    opts = opts || {};
-    opts.credentials = 'same-origin';
-    if (opts.body && typeof opts.body === 'string') opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-    return fetch(BASE + path, opts).then(function (r) {
-      return r.text().then(function (t) {
-        var data = null;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
-        if (!r.ok) {
-          if (r.status === 401 && AUTHED) { location.reload(); }
-          throw new Error((data && data.error) || ('request failed: ' + r.status));
-        }
-        return data;
-      });
-    });
-  }
 
-  if (!AUTHED) {
-    $('login-form').addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      $('login-error').textContent = '';
-      $('login-btn').disabled = true;
-      api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('login-password').value }) })
-        .then(function () { location.reload(); })
-        .catch(function (e) { $('login-error').textContent = e.message; $('login-btn').disabled = false; });
-    });
-    return;
-  }
+function fillTemplate(text, vars) {
+  return text.replace(/\{\{([A-Z0-9_]+)\}\}/g, (m, key) => (key in vars ? String(vars[key]) : m));
+}
 
-  var state = { apps: [], selectedId: null, logs: [], es: null, logAppId: null, pollTimer: null };
-
-  function statusClass(s) {
-    if (s === 'running') return 'green';
-    if (s === 'crashed' || s === 'error') return 'red';
-    if (s === 'starting' || s === 'stopping' || s === 'deploying') return 'amber';
-    return 'grey';
-  }
-
-  function fmtTime(ts) {
-    if (!ts) return '-';
-    try { return new Date(ts).toLocaleString(); } catch (e) { return String(ts); }
-  }
-
-  function renderStorage(st) {
-    var pill = $('storage-pill');
-    if (!st.enabled) {
-      pill.className = 'pill grey';
-      pill.textContent = 'storage: off';
-      $('storage-info').textContent = 'Panel storage is not configured (set PANEL_URL, PANEL_API_KEY, PANEL_SERVER_ID). Local disk is primary.';
-      $('sync-btn').disabled = true;
-      return;
-    }
-    pill.className = 'pill ' + (st.ready ? 'green' : 'amber');
-    pill.textContent = 'storage: ' + (st.ready ? 'synced' : 'connecting');
-    $('sync-btn').disabled = false;
-    var bits = [];
-    bits.push('dir ' + st.dir);
-    bits.push('daemon ' + st.daemon);
-    bits.push('last push ' + (st.lastPushAt ? fmtTime(st.lastPushAt) : 'never'));
-    bits.push('last restore ' + (st.lastRestoreAt ? fmtTime(st.lastRestoreAt) : 'never'));
-    if (st.restored) bits.push('restored ' + st.restored.apps + ' app(s), ' + st.restored.appDirs + ' dir(s)');
-    if (st.lastError) bits.push('error: ' + st.lastError + ' (attempts ' + st.attempts + ')');
-    $('storage-info').textContent = bits.join(' | ');
-  }
-
-  function loadStorage() {
-    return api('/api/storage/status').then(renderStorage).catch(function (e) {
-      $('storage-info').textContent = e.message;
-    });
-  }
-
-  function renderApps() {
-    var list = $('app-list');
-    $('app-count').textContent = state.apps.length + ' app' + (state.apps.length === 1 ? '' : 's');
-    if (!state.apps.length) {
-      list.innerHTML = '<div class="muted">No apps yet. Create one above.</div>';
-      return;
-    }
-    list.innerHTML = state.apps.map(function (a) {
-      var pillCls = statusClass(a.status);
-      var active = a.id === state.selectedId ? ' active' : '';
-      var sub = a.type + ' | ' + (a.type === 'static' ? 'served directly' : ('port ' + (a.port || '-') + ' | ' + esc(a.command))) + ' | /apps/' + esc(a.slug) + '/';
-      return '<div class="app-row' + active + '" data-id="' + esc(a.id) + '">' +
-        '<div class="app-main">' +
-          '<div class="app-name">' + esc(a.name) + ' <span class="pill orange">' + esc(a.type) + '</span> <span class="pill ' + pillCls + '">' + esc(a.status) + '</span></div>' +
-          '<div class="app-sub">' + sub + '</div>' +
-        '</div>' +
-        '<div class="app-actions">' +
-          (a.type === 'static' ? '' : '<button class="btn small-btn" data-act="start" data-id="' + esc(a.id) + '">Start</button>' +
-            '<button class="btn small-btn" data-act="stop" data-id="' + esc(a.id) + '">Stop</button>' +
-            '<button class="btn small-btn" data-act="restart" data-id="' + esc(a.id) + '">Restart</button>') +
-          '<a class="btn small-btn" href="/apps/' + encodeURIComponent(a.slug) + '/" target="_blank" rel="noopener">Open</a>' +
-          '<button class="btn small-btn" data-act="select" data-id="' + esc(a.id) + '">Panel</button>' +
-        '</div>' +
-      '</div>';
-    }).join('');
-  }
-
-  function loadApps() {
-    return api('/api/apps').then(function (d) {
-      state.apps = d.apps || [];
-      if (state.selectedId && !state.apps.some(function (a) { return a.id === state.selectedId; })) {
-        state.selectedId = null;
-      }
-      renderApps();
-      renderDetail();
-    });
-  }
-
-  function selectedApp() {
-    return state.apps.filter(function (a) { return a.id === state.selectedId; })[0] || null;
-  }
-
-  function renderDetail() {
-    var app = selectedApp();
-    var card = $('detail-card');
-    if (!app) { card.hidden = true; closeStream(); return; }
-    card.hidden = false;
-    $('detail-title').textContent = app.name;
-    var meta = [app.type, 'slug: ' + app.slug, 'id: ' + app.id];
-    if (app.type !== 'static') { meta.push('port: ' + (app.port || '-')); meta.push('pid: ' + (app.pid || '-')); meta.push('command: ' + app.command); }
-    meta.push('autoRestart: ' + (app.autoRestart ? 'on' : 'off'));
-    if (app.lastExit) meta.push('last exit: code ' + app.lastExit.code + ' signal ' + (app.lastExit.signal || 'none'));
-    $('detail-meta').textContent = meta.join(' | ');
-    $('btn-open').href = '/apps/' + encodeURIComponent(app.slug) + '/';
-    $('btn-start').style.display = app.type === 'static' ? 'none' : '';
-    $('btn-stop').style.display = app.type === 'static' ? 'none' : '';
-    $('btn-restart').style.display = app.type === 'static' ? 'none' : '';
-    if (document.activeElement !== $('env-editor')) {
-      $('env-editor').value = Object.keys(app.env || {}).map(function (k) { return k + '=' + app.env[k]; }).join('\\n');
-    }
-    if (state.logAppId !== app.id) {
-      state.logAppId = app.id;
-      state.logs = [];
-      $('log-view').innerHTML = '';
-      loadLogs(app.id);
-      openStream(app.id);
-    }
-  }
-
-  function appendLogs(entries) {
-    var view = $('log-view');
-    var atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
-    entries.forEach(function (e) {
-      var cls = e.s === 'stderr' ? 'log-stderr' : (e.s === 'system' ? 'log-system' : 'log-stdout');
-      var line = document.createElement('span');
-      line.className = cls;
-      line.textContent = '[' + new Date(e.t).toLocaleTimeString() + '] [' + e.s + '] ' + e.m + '\\n';
-      view.appendChild(line);
-    });
-    if (atBottom) view.scrollTop = view.scrollHeight;
-  }
-
-  function loadLogs(appId) {
-    return api('/api/apps/' + encodeURIComponent(appId) + '/logs?lines=200').then(function (d) {
-      if (state.logAppId !== appId) return;
-      state.logs = d.lines || [];
-      $('log-view').innerHTML = '';
-      appendLogs(state.logs);
-    }).catch(function () {});
-  }
-
-  function closeStream() {
-    if (state.es) { try { state.es.close(); } catch (e) {} state.es = null; }
-    $('log-live').className = 'pill grey';
-    $('log-live').textContent = 'live: off';
-  }
-
-  function openStream(appId) {
-    closeStream();
-    if (!window.EventSource) return;
-    try {
-      var es = new EventSource(BASE + '/api/apps/' + encodeURIComponent(appId) + '/logs/stream');
-      state.es = es;
-      es.addEventListener('log', function (ev) {
-        if (state.logAppId !== appId) return;
-        try { appendLogs([JSON.parse(ev.data)]); } catch (e) {}
-      });
-      es.onopen = function () { $('log-live').className = 'pill green'; $('log-live').textContent = 'live: on'; };
-      es.onerror = function () { $('log-live').className = 'pill amber'; $('log-live').textContent = 'live: reconnecting'; };
-    } catch (e) { /* ignore */ }
-  }
-
-  function selectApp(id) {
-    state.selectedId = id;
-    state.logAppId = null;
-    renderApps();
-    renderDetail();
-    $('detail-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function appAction(id, act) {
-    return api('/api/apps/' + encodeURIComponent(id) + '/' + act, { method: 'POST' }).then(function () {
-      return loadApps();
-    }).catch(function (e) { alert(e.message); });
-  }
-
-  $('app-list').addEventListener('click', function (ev) {
-    var btn = ev.target.closest('button[data-act]');
-    if (btn) {
-      ev.stopPropagation();
-      var id = btn.getAttribute('data-id'), act = btn.getAttribute('data-act');
-      if (act === 'select') selectApp(id);
-      else appAction(id, act);
-      return;
-    }
-    var row = ev.target.closest('.app-row');
-    if (row) selectApp(row.getAttribute('data-id'));
+/** Dashboard HTML: public/dashboard.html with {{AUTHED}}, {{BASE}} and {{ROOT_APP}} injected. */
+function renderUI(authed) {
+  let html = readTemplate('dashboard.html');
+  // Only ship the view the visitor needs: login form when unauthenticated, dashboard when authenticated.
+  if (authed) html = html.replace(/<!--AUTH:LOGIN-->[\s\S]*?<!--\/AUTH:LOGIN-->/, '');
+  else html = html.replace(/<!--AUTH:DASH-->[\s\S]*?<!--\/AUTH:DASH-->/, '');
+  return fillTemplate(html, {
+    AUTHED: authed ? 'true' : 'false',
+    BASE: deployBase(),
+    ROOT_APP: rootAppSlug(),
   });
+}
 
-  $('create-form').addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    $('create-error').textContent = '';
-    var body = {
-      name: $('new-name').value.trim(),
-      type: $('new-type').value,
-      template: $('new-template').value,
-      command: $('new-command').value.trim() || undefined,
-      autoRestart: $('new-autorestart').checked
-    };
-    api('/api/apps', { method: 'POST', body: JSON.stringify(body) }).then(function (d) {
-      $('create-form').reset();
-      $('new-autorestart').checked = true;
-      return loadApps().then(function () { selectApp(d.app.id); loadStorage(); });
-    }).catch(function (e) { $('create-error').textContent = e.message; });
+/** Landing page: public/index.html with {{BASE}} injected (dashboard link). */
+function renderLanding() {
+  return fillTemplate(readTemplate('index.html'), { BASE: deployBase(), ROOT_APP: rootAppSlug() });
+}
+
+/** Serve a file from public/ (dashboard.css, dashboard.js, landing.css, ntandomods-mark.png...). */
+function servePublicAsset(req, res, relPath) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end('method not allowed'); }
+  let decoded;
+  try { decoded = decodeURIComponent(relPath || ''); } catch (e) { res.writeHead(400); return res.end('bad path'); }
+  const rel = decoded.replace(/^\/+/, '');
+  const base = path.resolve(PUBLIC_DIR);
+  const file = path.resolve(base, rel);
+  if (!rel || (file !== base && !file.startsWith(base + path.sep))) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404 - not found'); }
+  let st;
+  try { st = fs.statSync(file); } catch (e) { st = null; }
+  if (!st || !st.isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404 - not found'); }
+  const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Content-Length': st.size,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
   });
-
-  $('refresh-btn').addEventListener('click', function () { loadApps(); loadStorage(); });
-  $('logout-btn').addEventListener('click', function () {
-    api('/api/logout', { method: 'POST' }).then(function () { location.reload(); }).catch(function () { location.reload(); });
-  });
-  $('sync-btn').addEventListener('click', function () {
-    $('sync-btn').disabled = true;
-    $('storage-msg').textContent = 'Syncing to panel storage...';
-    api('/api/storage/sync', { method: 'POST' }).then(function (d) {
-      $('storage-msg').textContent = d.enabled === false ? 'Panel storage is not configured.' : ('Synced. Pushed: ' + ((d.pushed && d.pushed.join(', ')) || 'nothing changed'));
-      return loadStorage();
-    }).catch(function (e) { $('storage-msg').textContent = 'Sync failed: ' + e.message; })
-      .then(function () { $('sync-btn').disabled = false; });
-  });
-
-  $('btn-start').addEventListener('click', function () { var a = selectedApp(); if (a) appAction(a.id, 'start'); });
-  $('btn-stop').addEventListener('click', function () { var a = selectedApp(); if (a) appAction(a.id, 'stop').then(loadStorage); });
-  $('btn-restart').addEventListener('click', function () { var a = selectedApp(); if (a) appAction(a.id, 'restart'); });
-  $('btn-delete').addEventListener('click', function () {
-    var a = selectedApp();
-    if (!a) return;
-    if (!confirm('Delete app "' + a.name + '"? This removes its files and stops its process.')) return;
-    api('/api/apps/' + encodeURIComponent(a.id), { method: 'DELETE' }).then(function () {
-      state.selectedId = null;
-      state.logAppId = null;
-      closeStream();
-      return loadApps().then(loadStorage);
-    }).catch(function (e) { alert(e.message); });
-  });
-
-  $('btn-zip-deploy').addEventListener('click', function () {
-    var a = selectedApp();
-    var file = $('zip-file').files[0];
-    if (!a || !file) { $('deploy-msg').textContent = 'Choose a zip/tar.gz file first.'; return; }
-    $('deploy-msg').textContent = 'Uploading ' + file.name + '...';
-    $('btn-zip-deploy').disabled = true;
-    fetch(BASE + '/api/apps/' + encodeURIComponent(a.id) + '/deploy', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: file
-    }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || ('deploy failed: ' + r.status)); return d; }); })
-      .then(function (d) { $('deploy-msg').textContent = 'Deployed (' + d.entries + ' entries).'; $('zip-file').value = ''; return loadApps().then(loadStorage); })
-      .catch(function (e) { $('deploy-msg').textContent = 'Deploy failed: ' + e.message; })
-      .then(function () { $('btn-zip-deploy').disabled = false; });
-  });
-
-  $('btn-git-deploy').addEventListener('click', function () {
-    var a = selectedApp();
-    if (!a) return;
-    var url = $('git-url').value.trim();
-    if (!url) { $('deploy-msg').textContent = 'Enter a git URL first.'; return; }
-    $('deploy-msg').textContent = 'Cloning ' + url + '...';
-    $('btn-git-deploy').disabled = true;
-    api('/api/apps/' + encodeURIComponent(a.id) + '/deploy/git', { method: 'POST', body: JSON.stringify({ gitUrl: url, branch: $('git-branch').value.trim() || undefined }) })
-      .then(function () { $('deploy-msg').textContent = 'Cloned and deployed.'; $('git-url').value = ''; return loadApps().then(loadStorage); })
-      .catch(function (e) { $('deploy-msg').textContent = 'Git deploy failed: ' + e.message; })
-      .then(function () { $('btn-git-deploy').disabled = false; });
-  });
-
-  $('btn-save-env').addEventListener('click', function () {
-    var a = selectedApp();
-    if (!a) return;
-    var env = {};
-    var bad = null;
-    $('env-editor').value.split('\\n').forEach(function (line) {
-      var t = line.trim();
-      if (!t || t.charAt(0) === '#') return;
-      var i = t.indexOf('=');
-      if (i < 1) { bad = t; return; }
-      env[t.slice(0, i).trim()] = t.slice(i + 1);
-    });
-    if (bad) { $('env-msg').textContent = 'Invalid line: ' + bad; return; }
-    api('/api/apps/' + encodeURIComponent(a.id) + '/env', { method: 'PUT', body: JSON.stringify({ env: env }) })
-      .then(function () { $('env-msg').textContent = 'Saved. Restart the app to apply.'; $('env-editor').blur(); return loadApps(); })
-      .catch(function (e) { $('env-msg').textContent = e.message; });
-  });
-
-  $('btn-clear-logs').addEventListener('click', function () { $('log-view').innerHTML = ''; });
-
-  function loadSettings() {
-    return api('/api/settings').then(function (d) {
-      $('rootapp-input').value = d.storedRootApp || d.rootApp || '';
-      var msg = d.active
-        ? 'Active: "' + d.rootApp + '" is served at / ; dashboard is at ' + d.base + ' .'
-        : 'Inactive: dashboard is at / .';
-      if (d.envRootApp) msg += ' ROOT_APP env is set to "' + d.envRootApp + '" and overrides this setting.';
-      $('rootapp-info').textContent = msg;
-    }).catch(function () {});
-  }
-
-  $('btn-save-rootapp').addEventListener('click', function () {
-    var v = $('rootapp-input').value.trim().toLowerCase();
-    $('rootapp-msg').textContent = 'Saving...';
-    api('/api/settings', { method: 'PUT', body: JSON.stringify({ rootApp: v }) }).then(function (d) {
-      var nb = d.base || '';
-      if (nb !== BASE) { location.href = nb + '/'; return; }
-      $('rootapp-msg').textContent = 'Saved.';
-      loadSettings();
-    }).catch(function (e) { $('rootapp-msg').textContent = e.message; });
-  });
-
-  function refreshLoop() {
-    if (document.hidden) return;
-    loadApps().catch(function () {});
-  }
-
-  loadApps().then(loadStorage);
-  loadStorage();
-  loadSettings();
-  state.pollTimer = setInterval(refreshLoop, 5000);
-})();
-</script>
-</body>
-</html>`;
+  if (req.method === 'HEAD') return res.end();
+  const stream = fs.createReadStream(file);
+  stream.on('error', () => { try { res.end(); } catch (e) { /* ignore */ } });
+  stream.pipe(res);
 }
 
 /* ------------------------------------------------------------------ HTTP server */
@@ -1886,10 +1353,26 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    const serveLanding = () => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method not allowed');
+      let html;
+      try { html = Buffer.from(renderLanding()); } catch (e) { return sendError(res, 500, 'landing page unavailable: ' + e.message); }
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': html.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
+      return res.end(req.method === 'HEAD' ? undefined : html);
+    };
+
     const serveDashboard = () => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method not allowed');
       const authed = isAuthed(req);
-      const html = Buffer.from(renderUI(authed));
+      let rendered;
+      try { rendered = renderUI(authed); } catch (e) { return sendError(res, 500, 'dashboard unavailable: ' + e.message); }
+      const html = Buffer.from(rendered);
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': html.length,
@@ -1908,6 +1391,8 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/_deploy' || pathname.startsWith('/_deploy/')) {
         if (pathname === '/_deploy' || pathname === '/_deploy/' || pathname === '/_deploy/index.html') return serveDashboard();
         if (pathname === '/_deploy/api' || pathname.startsWith('/_deploy/api/')) return await handleApi(req, res, url);
+        if (pathname === '/_deploy/landing' || pathname === '/_deploy/landing/') return serveLanding();
+        if (pathname.startsWith('/_deploy/static/')) return servePublicAsset(req, res, pathname.slice('/_deploy/static/'.length));
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         return res.end('404 - not found');
       }
@@ -1923,6 +1408,14 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/' || pathname === '/index.html') {
       return serveDashboard();
+    }
+
+    if (pathname === '/landing' || pathname === '/landing/') {
+      return serveLanding();
+    }
+
+    if (pathname.startsWith('/static/')) {
+      return servePublicAsset(req, res, pathname.slice('/static/'.length));
     }
 
     if (pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
