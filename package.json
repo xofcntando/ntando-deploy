@@ -1,0 +1,16 @@
+{
+  "name": "ntando-deploy",
+  "version": "1.0.0",
+  "description": "Ntando Deploy - self-hosted zero-dependency Node.js deployment server for web apps and bots, with Pterodactyl/X Systems panel storage mirroring.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/deploy.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "license": "MIT"
+}
