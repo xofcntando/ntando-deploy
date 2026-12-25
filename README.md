@@ -90,6 +90,16 @@ By default the dashboard is at `/` and the deploy API at `/api/*`, and apps live
 
 Example: `ROOT_APP=ladybug-cloud` — `https://host/` serves Ladybug Cloud with its `/css/`, `/js/`, `/api/` paths intact, while the deploy dashboard is at `https://host/_deploy` and its API at `https://host/_deploy/api/*`.
 
+## Base-path rewriting under `/apps/<slug>/`
+
+Apps that assume they live at the site root (e.g. Ladybug Cloud: `href="/css/style.css"`, `fetch('/api/...')`, `Location: /next`) are made to work transparently when served under `/apps/<slug>/`:
+
+- For node/bot apps served under `/apps/<slug>/` (not as `ROOT_APP`, not via a subdomain), `text/html` responses are buffered (cap 2 MB) and rewritten: `src`, `href`, `action`, `poster`, `srcset` values starting with `/` get the `/apps/<slug>` prefix (unless they already start with `/apps/`, `//` or `/_deploy`); `url(/...)` in inline style blocks, `style` attributes and `text/css` responses is rewritten too. `Content-Length` is recomputed and other headers are kept.
+- A small inline script is injected right after `<head>` that patches `fetch`, `XMLHttpRequest.open`, `EventSource`, `WebSocket` and `history.pushState`/`replaceState` to prefix root-absolute paths at runtime.
+- Redirect `Location` headers starting with `/` are rewritten to `/apps/<slug>/...`.
+- Static apps served under `/apps/<slug>/` get the same HTML/CSS rewriting.
+- The `ROOT_APP` (served at `/`) and subdomain apps are never rewritten. Opt out per app with `"baseRewrite": false` (`PATCH /api/apps/:id` or `POST /api/apps`) or globally with `BASE_REWRITE=0`.
+
 ## UI files (`public/`)
 
 The dashboard and landing page are real files served from `public/` — `server.js` no longer embeds HTML/CSS/JS:
@@ -246,4 +256,4 @@ When `PANEL_URL` + `PANEL_API_KEY` + `PANEL_SERVER_ID` are set:
 npm test
 ```
 
-`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, newer-wins / missing-dir-only restore rules, and `ROOT_APP` routing (unset → dashboard at `/`; `ROOT_APP=rootapp` → `/` proxies to the app with `/api/ping` and POST bodies, `/_deploy` dashboard, `/_deploy/api/*` with `Path=/_deploy` cookies, `/healthz`, and `/apps/rootapp/` still working), plus the `public/` UI split (dashboard.html/dashboard.css/dashboard.js/index.html/landing.css served statically with mime types, placeholder substitution, traversal blocked, `/landing` links, and no embedded `<style>`/markup left in `server.js`). It prints a pass/fail summary and exits non-zero on failure.
+`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, newer-wins / missing-dir-only restore rules, and `ROOT_APP` routing (unset → dashboard at `/`; `ROOT_APP=rootapp` → `/` proxies to the app with `/api/ping` and POST bodies, `/_deploy` dashboard, `/_deploy/api/*` with `Path=/_deploy` cookies, `/healthz`, and `/apps/rootapp/` still working), plus the `public/` UI split (dashboard.html/dashboard.css/dashboard.js/index.html/landing.css served statically with mime types, placeholder substitution, traversal blocked, `/landing` links, and no embedded `<style>`/markup left in `server.js`), plus base-path rewriting (HTML/CSS/Location rewritten with the `/apps/<slug>` prefix, shim injected after `<head>`, opt-out, untouched for `ROOT_APP`, static apps rewritten). It prints a pass/fail summary and exits non-zero on failure.
