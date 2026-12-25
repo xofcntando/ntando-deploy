@@ -5,6 +5,21 @@
  */
 'use strict';
 
+// Minimal .env loader (no deps): KEY=VALUE lines in the same folder, never overriding real env vars.
+(function loadDotEnv() {
+  try {
+    const f = require('path').join(__dirname, '.env');
+    if (!require('fs').existsSync(f)) return;
+    for (const line of require('fs').readFileSync(f, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m) continue;
+      let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      if (process.env[m[1]] === undefined) process.env[m[1]] = v;
+    }
+  } catch (_) { /* optional */ }
+})();
+
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -17,7 +32,7 @@ const panel = require('./lib/panel');
 
 /* ------------------------------------------------------------------ config */
 const ROOT = __dirname;
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT) || 3000;
 const BIND = process.env.BIND || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const APPS_DIR = path.resolve(process.env.APPS_DIR || path.join(ROOT, 'apps'));
