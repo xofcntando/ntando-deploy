@@ -6,7 +6,7 @@
 - **Node apps** — any command such as `node index.js`, reverse-proxied at `/apps/<slug>/` with WebSocket and SSE support.
 - **Bots** — long-running processes (e.g. WhatsApp bot stubs) supervised with auto-restart and log capture.
 
-Everything is plain Node.js >= 18: `http`, `https`, `fs`, `child_process`, `crypto`, `zlib`. **No npm dependencies.** Data lives in `data/apps.json` and `apps/<slug>/`, and can be mirrored to your panel's own storage.
+Everything is plain Node.js >= 18: `http`, `https`, `fs`, `child_process`, `crypto`, `zlib`. **No npm dependencies.** Data lives in `data/apps.json`, `data/settings.json` and `apps/<slug>/`, and can be mirrored to your panel's own storage.
 
 ---
 
@@ -55,6 +55,7 @@ Open `http://<server>:3000/`, sign in with `ADMIN_PASSWORD`, and create your fir
 | `APPS_DIR` | `./apps` | Where app files live (`apps/<slug>/`) |
 | `PORT_RANGE` | `4100-4199` | Range of ports assigned to node/bot apps |
 | `DEPLOY_DOMAIN` | *(unset)* | Enables subdomain routing `<slug>.<DEPLOY_DOMAIN>` |
+| `ROOT_APP` | *(unset)* | Slug of an app to serve at the site root `/`; dashboard + API move to `/_deploy` (see below) |
 | `PANEL_URL` | *(unset)* | Panel base URL, e.g. `https://panel.example.com` |
 | `PANEL_API_KEY` | *(unset)* | Panel client API key |
 | `PANEL_SERVER_ID` | *(unset)* | Short server id from the panel URL |
@@ -70,6 +71,24 @@ Open `http://<server>:3000/`, sign in with `ADMIN_PASSWORD`, and create your fir
 With `PANEL_URL`, `PANEL_API_KEY` and `PANEL_SERVER_ID` unset, panel storage is a harmless no-op.
 
 ---
+
+## Serving one app at the site root (`ROOT_APP`)
+
+By default the dashboard is at `/` and the deploy API at `/api/*`, and apps live at `/apps/<slug>/`. Some apps (for example Ladybug Cloud) use root-absolute asset/API paths like `/css/`, `/js/`, `/api/` and break when served under `/apps/<slug>/`. Setting **`ROOT_APP=<slug>`** puts that app at the site root instead:
+
+- Every request path goes to the `ROOT_APP` app (static served directly, node/bot reverse-proxied with the path untouched, including POST bodies, streaming and WebSocket upgrades), **except**:
+  - `/_deploy` and `/_deploy/` — the Ntando Deploy dashboard
+  - `/_deploy/api/*` — the deploy API (login is `POST /_deploy/api/login`, logout `POST /_deploy/api/logout`, etc.)
+  - `/healthz` — open health check (unchanged)
+  - `/apps/<slug>/*` — the per-app proxy still works for every app, including the root app
+- **Cookies** are set with `Path=/_deploy` while a root app is active, so the deploy session cookie never clashes with the root app's own cookies (which use `Path=/`).
+- **Subdomain routing** (`DEPLOY_DOMAIN`) is unchanged.
+- The embedded dashboard uses a `BASE` constant (`'/_deploy'` when active, `''` otherwise) for every API fetch, SSE stream and deploy upload.
+- If `ROOT_APP` is set but no app with that slug exists yet, routing stays in the normal mode (dashboard at `/`) until the app is created.
+- **Dashboard setting:** the "Root app" card in the dashboard can set/clear the root app at runtime (stored in `data/settings.json`, applied immediately; when it changes the dashboard reloads at the new base). The `ROOT_APP` env var, if set, takes precedence over the stored setting.
+- When `ROOT_APP` is unset, everything behaves exactly as before (dashboard at `/`, API at `/api/*`, cookie `Path=/`).
+
+Example: `ROOT_APP=ladybug-cloud` — `https://host/` serves Ladybug Cloud with its `/css/`, `/js/`, `/api/` paths intact, while the deploy dashboard is at `https://host/_deploy` and its API at `https://host/_deploy/api/*`.
 
 ## Auth
 
@@ -131,10 +150,11 @@ After a deploy the app is (re)started, `data/apps.json` is saved, and panel stor
 | `POST` | `/api/apps/:id/deploy/git` | Git URL deploy |
 | `GET` | `/api/apps/:id/logs?lines=200` | Last N log lines |
 | `GET` | `/api/apps/:id/logs/stream` | SSE live log stream (`event: log`) |
+| `GET` / `PUT` | `/api/settings` | Read / update dashboard settings (`rootApp`) |
 | `GET` | `/api/storage/status` | Panel storage state |
 | `POST` | `/api/storage/sync` | Force a sync to panel storage |
 
-`:id` accepts the app id or its slug.
+`:id` accepts the app id or its slug. When a `ROOT_APP` is active, prefix every API path with `/_deploy` (e.g. `/_deploy/api/apps`).
 
 ---
 
@@ -208,4 +228,4 @@ When `PANEL_URL` + `PANEL_API_KEY` + `PANEL_SERVER_ID` are set:
 npm test
 ```
 
-`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, and newer-wins / missing-dir-only restore rules. It prints a pass/fail summary and exits non-zero on failure.
+`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, newer-wins / missing-dir-only restore rules, and `ROOT_APP` routing (unset → dashboard at `/`; `ROOT_APP=rootapp` → `/` proxies to the app with `/api/ping` and POST bodies, `/_deploy` dashboard, `/_deploy/api/*` with `Path=/_deploy` cookies, `/healthz`, and `/apps/rootapp/` still working). It prints a pass/fail summary and exits non-zero on failure.
