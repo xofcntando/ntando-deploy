@@ -263,6 +263,7 @@ function normalizeLoadedApp(a) {
     port: a.type === 'static' ? null : (Number(a.port) || null),
     env: (a.env && typeof a.env === 'object' && !Array.isArray(a.env)) ? a.env : {},
     autoRestart: a.autoRestart !== undefined ? !!a.autoRestart : a.type !== 'static',
+    baseRewrite: a.baseRewrite !== undefined ? !!a.baseRewrite : true,
     createdAt: a.createdAt || new Date().toISOString(),
     status: 'stopped',
     pid: null,
@@ -295,7 +296,7 @@ function saveApps() {
 function publicApp(a) {
   return {
     id: a.id, name: a.name, slug: a.slug, type: a.type, command: a.command, port: a.port,
-    env: a.env, autoRestart: a.autoRestart, createdAt: a.createdAt, status: a.status,
+    env: a.env, autoRestart: a.autoRestart, baseRewrite: a.baseRewrite !== false, createdAt: a.createdAt, status: a.status,
     pid: a.pid, lastExit: a.lastExit,
     url: '/apps/' + a.slug + '/',
     domain: DEPLOY_DOMAIN ? `${a.slug}.${DEPLOY_DOMAIN}` : null,
@@ -857,6 +858,7 @@ function createApp(body) {
     port,
     env,
     autoRestart: body.autoRestart !== undefined ? !!body.autoRestart : finalType !== 'static',
+    baseRewrite: body.baseRewrite !== undefined ? !!body.baseRewrite : true,
     createdAt: new Date().toISOString(),
     status: 'stopped',
     pid: null,
@@ -884,7 +886,9 @@ const MIME = {
   '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json',
 };
 
-function serveStatic(req, res, app, relPath) {
+function serveStatic(req, res, app, relPath, opts = {}) {
+  const prefix = opts.prefix || '';
+  const doRewrite = !!prefix && rewriteEnabled(app);
   const appDir = path.join(APPS_DIR, app.slug);
   const publicDir = path.join(appDir, 'public');
   const base = fs.existsSync(publicDir) && fs.statSync(publicDir).isDirectory() ? publicDir : appDir;
@@ -922,6 +926,20 @@ function serveStatic(req, res, app, relPath) {
   let st;
   try { st = fs.statSync(file); } catch (e) { res.writeHead(404); return res.end('not found'); }
   const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  if (doRewrite && (type.startsWith('text/html') || type.startsWith('text/css')) && st.size <= (type.startsWith('text/html') ? REWRITE_MAX_HTML : REWRITE_MAX_CSS)) {
+    try {
+      let text = fs.readFileSync(file, 'utf8');
+      text = type.startsWith('text/html') ? rewriteHtml(text, prefix) : rewriteCssUrls(text, prefix);
+      const body = Buffer.from(text, 'utf8');
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Content-Length': body.length,
+        'Cache-Control': path.basename(file) === 'index.html' ? 'no-cache' : 'public, max-age=60',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    } catch (e) { /* fall through to raw streaming */ }
+  }
   res.writeHead(200, {
     'Content-Type': type,
     'Content-Length': st.size,
@@ -934,15 +952,110 @@ function serveStatic(req, res, app, relPath) {
   stream.pipe(res);
 }
 
-function proxyHttp(req, res, app, targetPath) {
+/* ------------------------------------------------------------------ base-path rewriting (apps under /apps/<slug>/) */
+// When an app is served under /apps/<slug>/ (not as ROOT_APP, not by subdomain) and it assumes it lives at
+// the site root (href="/css/app.css", fetch('/api/x'), Location: /next), the HTML/CSS/redirects are rewritten
+// transparently to carry the /apps/<slug> prefix, and a tiny client shim patches fetch/XHR/EventSource/
+// WebSocket/history for runtime root-absolute requests. Opt out per app with app.baseRewrite=false
+// (or env BASE_REWRITE=0 globally).
+const REWRITE_MAX_HTML = 2 * 1024 * 1024;
+const REWRITE_MAX_CSS = 1024 * 1024;
+
+function rewriteEnabled(app) {
+  if (String(process.env.BASE_REWRITE || '').trim() === '0') return false;
+  return app && app.baseRewrite !== false;
+}
+
+/** True when a path is root-absolute and must get the prefix. */
+function needsPrefix(p, prefix) {
+  if (!p || p[0] !== '/') return false;
+  if (p.startsWith('//')) return false; // protocol-relative URL
+  if (p === '/apps' || p.startsWith('/apps/')) return false;
+  if (p === '/_deploy' || p.startsWith('/_deploy/')) return false;
+  if (p.startsWith(prefix + '/') || p === prefix) return false;
+  return true;
+}
+
+function prefixPath(p, prefix) {
+  return needsPrefix(p, prefix) ? prefix + p : p;
+}
+
+/** Rewrite url(/...) inside CSS text (inline style blocks, style attributes or .css files). */
+function rewriteCssUrls(css, prefix) {
+  return String(css).replace(/url\(\s*(['"]?)(\/[^'")\s]*)\1\s*\)/gi, (m, q, p) => {
+    if (!needsPrefix(p, prefix)) return m;
+    return 'url(' + q + prefix + p + q + ')';
+  }).replace(/@import\s+(['"])(\/[^'"]*)\1/gi, (m, q, p) => {
+    if (!needsPrefix(p, prefix)) return m;
+    return '@import ' + q + prefix + p + q;
+  });
+}
+
+/** Rewrite srcset="a 1x, /b 2x" entries. */
+function rewriteSrcset(value, prefix) {
+  return String(value).split(',').map((part) => {
+    const m = part.match(/^(\s*)(\S+)(.*)$/);
+    if (!m) return part;
+    return m[1] + prefixPath(m[2], prefix) + m[3];
+  }).join(',');
+}
+
+/** Client-side shim injected into <head>: patches fetch, XHR, EventSource, WebSocket and history. */
+function baseShimScript(prefix) {
+  const p = JSON.stringify(prefix);
+  return '<script>(function(){var P=' + p + ';if(!P)return;' +
+    'function fix(u){try{if(typeof u!=="string"||u.charAt(0)!=="/"||u.charAt(1)==="/")return u;' +
+    'if(u===P||u.indexOf(P+"/")===0||u.indexOf("/apps/")===0||u.indexOf("/_deploy")===0)return u;' +
+    'return P+u;}catch(e){return u;}}' +
+    'function fixUrl(u){try{if(u&&typeof u==="object"&&typeof u.href==="string"){var h=fix(u.href);return h===u.href?u:new URL(h,location.href);}}catch(e){}return u;}' +
+    'try{if(window.fetch){var of=window.fetch;window.fetch=function(input,init){try{if(typeof input==="string")input=fix(input);else if(input&&typeof input.url==="string"){var f=fix(input.url);if(f!==input.url)input=new Request(f,input);}}catch(e){}return of.call(this,input,init);};}}catch(e){}' +
+    'try{if(window.XMLHttpRequest){var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(typeof u==="string")a[1]=fix(u);return oo.apply(this,a);};}}catch(e){}' +
+    'try{if(window.EventSource){var oe=window.EventSource;var NE=function(u,c){return new oe(fix(u),c);};NE.prototype=oe.prototype;NE.CONNECTING=oe.CONNECTING;NE.OPEN=oe.OPEN;NE.CLOSED=oe.CLOSED;window.EventSource=NE;}}catch(e){}' +
+    'try{if(window.WebSocket){var ow=window.WebSocket;var NW=function(u,p){try{if(typeof u==="string"&&u.charAt(0)==="/"&&u.charAt(1)!=="/"){var s=(location.protocol==="https:"?"wss://":"ws://")+location.host+fix(u);u=s;}else if(typeof u==="string"&&(u.indexOf("ws://")===0||u.indexOf("wss://")===0)){try{var pu=new URL(u);if(pu.host===location.host)pu.pathname=fix(pu.pathname);u=pu.toString();}catch(e){}}}catch(e){}return p===undefined?new ow(u):new ow(u,p);};NW.prototype=ow.prototype;NW.CONNECTING=ow.CONNECTING;NW.OPEN=ow.OPEN;NW.CLOSING=ow.CLOSING;NW.CLOSED=ow.CLOSED;window.WebSocket=NW;}}catch(e){}' +
+    'try{var ph=history.pushState,rh=history.replaceState;history.pushState=function(s,t,u){if(u!==undefined&&u!==null)u=fix(String(u));return ph.call(this,s,t,u);};history.replaceState=function(s,t,u){if(u!==undefined&&u!==null)u=fix(String(u));return rh.call(this,s,t,u);};}catch(e){}' +
+    '})();</script>';
+}
+
+/** Rewrite an HTML document: root-absolute attributes, srcset, inline style/url(), and inject the shim after <head>. */
+function rewriteHtml(html, prefix) {
+  let out = String(html);
+  // Attributes: src, href, action, poster (quoted or unquoted values starting with a single '/')
+  out = out.replace(/(\s(?:src|href|action|poster)\s*=\s*)(["'])(\/(?!\/)[^"']*)\2/gi, (m, pre, q, p) => pre + q + prefixPath(p, prefix) + q);
+  out = out.replace(/(\s(?:src|href|action|poster)\s*=\s*)(\/(?!\/)[^\s>]*)/gi, (m, pre, p) => pre + prefixPath(p, prefix));
+  // srcset
+  out = out.replace(/(\ssrcset\s*=\s*)(["'])([^"']*)\2/gi, (m, pre, q, v) => pre + q + rewriteSrcset(v, prefix) + q);
+  // inline style attributes and style blocks: url(/...)
+  out = out.replace(/(\sstyle\s*=\s*)"([^"]*)"/gi, (m, pre, v) => pre + '"' + rewriteCssUrls(v, prefix) + '"');
+  out = out.replace(/(\sstyle\s*=\s*)'([^']*)'/gi, (m, pre, v) => pre + "'" + rewriteCssUrls(v, prefix) + "'");
+  out = out.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (m, a, body, b) => a + rewriteCssUrls(body, prefix) + b);
+  // inject the shim right after <head> (or at the top when there is no <head>)
+  const shim = baseShimScript(prefix);
+  const headRe = /<head\b[^>]*>/i;
+  if (headRe.test(out)) out = out.replace(headRe, (m) => m + shim);
+  else if (/<html\b[^>]*>/i.test(out)) out = out.replace(/<html\b[^>]*>/i, (m) => m + shim);
+  else out = shim + out;
+  return out;
+}
+
+/** Rewrite a Location header (redirect) when it is a root-absolute path. */
+function rewriteLocation(loc, prefix) {
+  if (typeof loc !== 'string' || !loc.startsWith('/') || loc.startsWith('//')) return loc;
+  return prefixPath(loc, prefix);
+}
+
+function proxyHttp(req, res, app, targetPath, opts = {}) {
   if (!app.port) return sendError(res, 502, 'app has no port assigned');
+  // Rewrite only when served under /apps/<slug>/ (not the ROOT_APP, not a subdomain).
+  const prefix = opts.prefix || '';
+  const doRewrite = !!prefix && rewriteEnabled(app);
   const headers = { ...req.headers };
   headers.host = req.headers.host || `127.0.0.1:${app.port}`;
   headers['x-forwarded-for'] = (req.headers['x-forwarded-for'] ? req.headers['x-forwarded-for'] + ', ' : '') + (req.socket.remoteAddress || '127.0.0.1');
   headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || 'http';
   headers['x-forwarded-host'] = req.headers.host || '';
-  headers['x-forwarded-prefix'] = '/apps/' + app.slug;
-  delete headers['accept-encoding'];
+  headers['x-forwarded-prefix'] = prefix || '/apps/' + app.slug;
+  if (doRewrite) headers['accept-encoding'] = 'identity';
+  else delete headers['accept-encoding'];
 
   const upstream = http.request({
     host: '127.0.0.1',
@@ -951,7 +1064,47 @@ function proxyHttp(req, res, app, targetPath) {
     path: targetPath,
     headers,
   }, (upRes) => {
-    res.writeHead(upRes.statusCode || 502, upRes.headers);
+    const status = upRes.statusCode || 502;
+    const h = { ...upRes.headers };
+    if (doRewrite) {
+      if (h.location) h.location = rewriteLocation(h.location, prefix);
+      const ctype = String(h['content-type'] || '').toLowerCase();
+      const isHtml = ctype.includes('text/html');
+      const isCss = ctype.includes('text/css');
+      const wantsBody = (isHtml && (req.method === 'GET' || req.method === 'HEAD')) || isCss;
+      const limit = isHtml ? REWRITE_MAX_HTML : REWRITE_MAX_CSS;
+      if (wantsBody) {
+        const chunks = [];
+        let size = 0;
+        let tooBig = false;
+        upRes.on('data', (c) => {
+          if (tooBig) return;
+          size += c.length;
+          if (size > limit) { tooBig = true; return; }
+          chunks.push(c);
+        });
+        upRes.on('end', () => {
+          if (tooBig) {
+            // Over the cap: fall back to streaming the untouched body.
+            delete h['content-length'];
+            if (!res.headersSent) res.writeHead(status, h);
+            return res.end();
+          }
+          let body = Buffer.concat(chunks);
+          let text = body.toString('utf8');
+          if (isHtml) text = rewriteHtml(text, prefix);
+          else text = rewriteCssUrls(text, prefix);
+          body = Buffer.from(text, 'utf8');
+          h['content-length'] = String(body.length);
+          delete h['transfer-encoding'];
+          if (!res.headersSent) res.writeHead(status, h);
+          res.end(req.method === 'HEAD' ? undefined : body);
+        });
+        upRes.on('error', () => { try { res.destroy(); } catch (e) { /* ignore */ } });
+        return;
+      }
+    }
+    res.writeHead(status, h);
     upRes.pipe(res);
     upRes.on('error', () => { try { res.destroy(); } catch (e) { /* ignore */ } });
   });
@@ -1029,7 +1182,9 @@ function handleAppRequest(req, res) {
       }
     }
     const rel = match.targetPath.split('?')[0] || '/';
-    serveStatic(req, res, app, rel);
+    const rootActive = rootAppEntry();
+    const underPrefix = !match.subdomain && !(rootActive && rootActive.id === app.id);
+    serveStatic(req, res, app, rel, underPrefix ? { prefix: '/apps/' + app.slug } : {});
     return true;
   }
   // node/bot app -> reverse proxy
@@ -1038,7 +1193,9 @@ function handleAppRequest(req, res) {
     res.end('502 - app is not running (status: ' + app.status + ')');
     return true;
   }
-  proxyHttp(req, res, app, match.targetPath);
+  const rootActive = rootAppEntry();
+  const underPrefix = !match.subdomain && !(rootActive && rootActive.id === app.id);
+  proxyHttp(req, res, app, match.targetPath, underPrefix ? { prefix: '/apps/' + app.slug } : {});
   return true;
 }
 
@@ -1131,6 +1288,7 @@ async function handleApi(req, res, url) {
       if (body.name !== undefined) app.name = String(body.name).trim().slice(0, 80) || app.name;
       if (body.command !== undefined && app.type !== 'static') app.command = String(body.command).trim() || app.command;
       if (body.autoRestart !== undefined) app.autoRestart = !!body.autoRestart;
+      if (body.baseRewrite !== undefined) app.baseRewrite = !!body.baseRewrite;
       if (body.env !== undefined && body.env && typeof body.env === 'object' && !Array.isArray(body.env)) {
         const env = {};
         for (const [k, v] of Object.entries(body.env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) env[k] = String(v);
