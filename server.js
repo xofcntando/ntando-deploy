@@ -5,21 +5,6 @@
  */
 'use strict';
 
-// Minimal .env loader (no deps): KEY=VALUE lines in the same folder, never overriding real env vars.
-(function loadDotEnv() {
-  try {
-    const f = require('path').join(__dirname, '.env');
-    if (!require('fs').existsSync(f)) return;
-    for (const line of require('fs').readFileSync(f, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (!m) continue;
-      let v = m[2].trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-      if (process.env[m[1]] === undefined) process.env[m[1]] = v;
-    }
-  } catch (_) { /* optional */ }
-})();
-
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -32,7 +17,7 @@ const panel = require('./lib/panel');
 
 /* ------------------------------------------------------------------ config */
 const ROOT = __dirname;
-const PORT = Number(process.env.PORT || process.env.SERVER_PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const BIND = process.env.BIND || '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const APPS_DIR = path.resolve(process.env.APPS_DIR || path.join(ROOT, 'apps'));
@@ -41,6 +26,39 @@ const DEPLOY_TOKEN = process.env.DEPLOY_TOKEN || '';
 const DEPLOY_DOMAIN = String(process.env.DEPLOY_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
 const APPS_JSON = path.join(DATA_DIR, 'apps.json');
 const SECRET_FILE = path.join(DATA_DIR, 'secret');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const ROOT_APP_ENV = String(process.env.ROOT_APP || '').trim().toLowerCase();
+
+/* ------------------------------------------------------------------ settings (dashboard-editable) */
+let settings = { rootApp: '' };
+function loadSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    if (s && typeof s === 'object') settings = { rootApp: String(s.rootApp || '').trim().toLowerCase() };
+  } catch (e) { /* defaults */ }
+}
+function saveSettings() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+  } catch (e) { console.error('[ntando-deploy] failed to save settings.json:', e.message); }
+}
+loadSettings();
+
+/** Slug of the configured root app (ROOT_APP env wins over the dashboard setting). */
+function rootAppSlug() {
+  const s = (ROOT_APP_ENV || settings.rootApp || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{1,39}$/.test(s) ? s : '';
+}
+/** The root app entry when ROOT_APP names an existing app; otherwise null (legacy routing). */
+function rootAppEntry() {
+  const slug = rootAppSlug();
+  if (!slug) return null;
+  return apps.find((a) => a.slug === slug) || null;
+}
+/** URL prefix for the deploy dashboard/API: '' normally, '/_deploy' when a root app is active. */
+function deployBase() { return rootAppEntry() ? '/_deploy' : ''; }
+function cookiePath() { return rootAppEntry() ? '/_deploy' : '/'; }
 
 const PORT_RANGE = (() => {
   const raw = String(process.env.PORT_RANGE || '4100-4199').trim();
@@ -201,7 +219,7 @@ function checkPassword(pw) {
 function makeSessionCookie(req, maxAgeSec) {
   const token = signSession({ sub: 'admin', exp: now() + SESSION_TTL_MS, iat: now() });
   const secure = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' || req.socket.encrypted;
-  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
+  return `${COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=${cookiePath()}; Max-Age=${maxAgeSec}${secure ? '; Secure' : ''}`;
 }
 
 /* ------------------------------------------------------------------ app store */
@@ -964,6 +982,21 @@ function matchAppRequest(req) {
   return { app, targetPath: rest + search, slug };
 }
 
+/** Serve an app at the site root (ROOT_APP): static served directly, node/bot reverse-proxied with the path untouched. */
+function serveRootApp(req, res, app, targetPath) {
+  if (app.type === 'static') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end('method not allowed'); }
+    serveStatic(req, res, app, String(targetPath).split('?')[0] || '/');
+    return;
+  }
+  if (app.status !== 'running' && !(procs.get(app.id) && procs.get(app.id).child)) {
+    res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('502 - app is not running (status: ' + app.status + ')');
+    return;
+  }
+  proxyHttp(req, res, app, targetPath);
+}
+
 function handleAppRequest(req, res) {
   const match = matchAppRequest(req);
   if (!match) return false;
@@ -997,7 +1030,11 @@ function handleAppRequest(req, res) {
 const storageSyncState = { running: false };
 
 async function handleApi(req, res, url) {
-  const pathname = url.pathname;
+  // With a root app active the API lives under /_deploy/api/*; strip the prefix here.
+  const rawPathname = url.pathname;
+  const pathname = (rawPathname === '/_deploy' || rawPathname.startsWith('/_deploy/'))
+    ? (rawPathname.slice('/_deploy'.length) || '/')
+    : rawPathname;
   const method = req.method || 'GET';
 
   // --- public endpoints
@@ -1022,14 +1059,32 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
   if (pathname === '/api/logout' && method === 'POST') {
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=${cookiePath()}; Max-Age=0`);
     return sendJson(res, 200, { ok: true });
   }
 
   // --- everything else requires auth
   if (!isAuthed(req)) return sendError(res, 401, 'authentication required');
 
-  if (pathname === '/api/me' && method === 'GET') return sendJson(res, 200, { ok: true, authed: true, domain: DEPLOY_DOMAIN || null });
+  if (pathname === '/api/me' && method === 'GET') return sendJson(res, 200, { ok: true, authed: true, domain: DEPLOY_DOMAIN || null, rootApp: rootAppSlug() || null, rootAppActive: !!rootAppEntry(), base: deployBase() });
+  if (pathname === '/api/settings' && method === 'GET') {
+    return sendJson(res, 200, {
+      rootApp: rootAppSlug(),
+      storedRootApp: settings.rootApp || '',
+      envRootApp: ROOT_APP_ENV || '',
+      active: !!rootAppEntry(),
+      base: deployBase(),
+    });
+  }
+  if (pathname === '/api/settings' && method === 'PUT') {
+    let body;
+    try { body = await readJson(req); } catch (e) { return sendError(res, e.status || 400, e.message); }
+    const v = String(body.rootApp == null ? '' : body.rootApp).trim().toLowerCase();
+    if (v && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(v)) return sendError(res, 400, 'rootApp must be an app slug (lowercase letters, numbers, hyphens) or empty');
+    settings.rootApp = v;
+    saveSettings();
+    return sendJson(res, 200, { ok: true, rootApp: rootAppSlug(), storedRootApp: settings.rootApp, envRootApp: ROOT_APP_ENV || '', active: !!rootAppEntry(), base: deployBase() });
+  }
   if (pathname === '/api/apps' && method === 'GET') return sendJson(res, 200, { apps: apps.map(publicApp), portRange: PORT_RANGE });
   if (pathname === '/api/apps' && method === 'POST') {
     let body;
@@ -1197,6 +1252,7 @@ async function handleApi(req, res, url) {
 
 /* ------------------------------------------------------------------ dashboard UI */
 function renderUI(authed) {
+  const BASE = deployBase();
   const loginView = `
   <section id="login-view" class="login-wrap">
     <form id="login-form" class="card login-card">
@@ -1230,6 +1286,20 @@ function renderUI(authed) {
           <button class="btn" id="sync-btn">Sync now</button>
         </div>
         <div id="storage-msg" class="muted small"></div>
+      </section>
+
+      <section class="card">
+        <div class="row between wrap">
+          <div>
+            <h2>Root app</h2>
+            <div id="rootapp-info" class="muted small">Serve one app at the site root (/); the dashboard moves to /_deploy. Leave empty for the dashboard at /.</div>
+          </div>
+        </div>
+        <div class="row gap">
+          <input id="rootapp-input" placeholder="app slug (e.g. ladybug-cloud) - empty disables">
+          <button class="btn primary" id="btn-save-rootapp" type="button">Save</button>
+        </div>
+        <div id="rootapp-msg" class="muted small"></div>
       </section>
 
       <section class="card">
@@ -1426,6 +1496,7 @@ ${authed ? dashView : loginView}
 <script>
 (function () {
   var AUTHED = ${authed ? 'true' : 'false'};
+  var BASE = ${JSON.stringify(BASE)};
   function $(id) { return document.getElementById(id); }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -1436,7 +1507,7 @@ ${authed ? dashView : loginView}
     opts = opts || {};
     opts.credentials = 'same-origin';
     if (opts.body && typeof opts.body === 'string') opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-    return fetch(path, opts).then(function (r) {
+    return fetch(BASE + path, opts).then(function (r) {
       return r.text().then(function (t) {
         var data = null;
         try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
@@ -1604,7 +1675,7 @@ ${authed ? dashView : loginView}
     closeStream();
     if (!window.EventSource) return;
     try {
-      var es = new EventSource('/api/apps/' + encodeURIComponent(appId) + '/logs/stream');
+      var es = new EventSource(BASE + '/api/apps/' + encodeURIComponent(appId) + '/logs/stream');
       state.es = es;
       es.addEventListener('log', function (ev) {
         if (state.logAppId !== appId) return;
@@ -1694,7 +1765,7 @@ ${authed ? dashView : loginView}
     if (!a || !file) { $('deploy-msg').textContent = 'Choose a zip/tar.gz file first.'; return; }
     $('deploy-msg').textContent = 'Uploading ' + file.name + '...';
     $('btn-zip-deploy').disabled = true;
-    fetch('/api/apps/' + encodeURIComponent(a.id) + '/deploy', {
+    fetch(BASE + '/api/apps/' + encodeURIComponent(a.id) + '/deploy', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file
@@ -1737,6 +1808,28 @@ ${authed ? dashView : loginView}
 
   $('btn-clear-logs').addEventListener('click', function () { $('log-view').innerHTML = ''; });
 
+  function loadSettings() {
+    return api('/api/settings').then(function (d) {
+      $('rootapp-input').value = d.storedRootApp || d.rootApp || '';
+      var msg = d.active
+        ? 'Active: "' + d.rootApp + '" is served at / ; dashboard is at ' + d.base + ' .'
+        : 'Inactive: dashboard is at / .';
+      if (d.envRootApp) msg += ' ROOT_APP env is set to "' + d.envRootApp + '" and overrides this setting.';
+      $('rootapp-info').textContent = msg;
+    }).catch(function () {});
+  }
+
+  $('btn-save-rootapp').addEventListener('click', function () {
+    var v = $('rootapp-input').value.trim().toLowerCase();
+    $('rootapp-msg').textContent = 'Saving...';
+    api('/api/settings', { method: 'PUT', body: JSON.stringify({ rootApp: v }) }).then(function (d) {
+      var nb = d.base || '';
+      if (nb !== BASE) { location.href = nb + '/'; return; }
+      $('rootapp-msg').textContent = 'Saved.';
+      loadSettings();
+    }).catch(function (e) { $('rootapp-msg').textContent = e.message; });
+  });
+
   function refreshLoop() {
     if (document.hidden) return;
     loadApps().catch(function () {});
@@ -1744,6 +1837,7 @@ ${authed ? dashView : loginView}
 
   loadApps().then(loadStorage);
   loadStorage();
+  loadSettings();
   state.pollTimer = setInterval(refreshLoop, 5000);
 })();
 </script>
@@ -1777,11 +1871,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    if (pathname === '/api' || pathname.startsWith('/api/')) {
-      return await handleApi(req, res, url);
-    }
-
-    if (pathname === '/' || pathname === '/index.html') {
+    const serveDashboard = () => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405, 'method not allowed');
       const authed = isAuthed(req);
       const html = Buffer.from(renderUI(authed));
@@ -1794,6 +1884,30 @@ const server = http.createServer(async (req, res) => {
         'Referrer-Policy': 'no-referrer',
       });
       return res.end(req.method === 'HEAD' ? undefined : html);
+    };
+
+    const rootApp = rootAppEntry();
+    if (rootApp) {
+      // ROOT_APP active: /_deploy is the dashboard + API, /apps/<slug>/* still works,
+      // everything else is served by the root app (path untouched).
+      if (pathname === '/_deploy' || pathname.startsWith('/_deploy/')) {
+        if (pathname === '/_deploy' || pathname === '/_deploy/' || pathname === '/_deploy/index.html') return serveDashboard();
+        if (pathname === '/_deploy/api' || pathname.startsWith('/_deploy/api/')) return await handleApi(req, res, url);
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('404 - not found');
+      }
+      if (pathname === '/apps' || pathname.startsWith('/apps/')) {
+        if (handleAppRequest(req, res)) return;
+      }
+      return serveRootApp(req, res, rootApp, (req.url || '/').startsWith('/') ? req.url : '/' + (req.url || ''));
+    }
+
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      return await handleApi(req, res, url);
+    }
+
+    if (pathname === '/' || pathname === '/index.html') {
+      return serveDashboard();
     }
 
     if (pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
@@ -1813,12 +1927,25 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', (req, socket, head) => {
   let match;
   try { match = matchAppRequest(req); } catch (e) { match = null; }
-  const app = match && match.app;
+  let app = match && match.app;
+  let target = match && match.targetPath;
+  if (!app) {
+    // ROOT_APP: websocket upgrades for any non-dashboard path go to the root app.
+    const rootApp = rootAppEntry();
+    if (rootApp) {
+      const rawUrl = req.url || '/';
+      const p = rawUrl.split('?')[0];
+      if (!(p === '/_deploy' || p.startsWith('/_deploy/') || p === '/healthz')) {
+        app = rootApp;
+        target = rawUrl;
+      }
+    }
+  }
   if (!app || app.type === 'static' || !app.port) {
     try { socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); } catch (e) { /* ignore */ }
     return socket.destroy();
   }
-  const target = match.targetPath || '/';
+  target = target || '/';
   let upstream;
   try {
     upstream = require('net').connect(app.port, '127.0.0.1', () => {
@@ -1885,6 +2012,9 @@ startEligibleApps();
 server.listen(PORT, BIND, () => {
   console.log(`[ntando-deploy] listening on http://${BIND}:${PORT}`);
   console.log(`[ntando-deploy] data=${DATA_DIR} apps=${APPS_DIR} portRange=${PORT_RANGE.start}-${PORT_RANGE.end}${DEPLOY_DOMAIN ? ' domain=' + DEPLOY_DOMAIN : ''}`);
+  const ra = rootAppEntry();
+  if (ra) console.log(`[ntando-deploy] ROOT_APP active: ${ra.slug} served at / ; dashboard at /_deploy`);
+  else if (ROOT_APP_ENV) console.log(`[ntando-deploy] ROOT_APP=${ROOT_APP_ENV} but no app with that slug exists yet - dashboard stays at / until it does`);
   if (panel.enabled()) {
     console.log('[ntando-deploy] panel storage enabled -> ' + panel.status().dir);
     panel.restore().then((st) => {
