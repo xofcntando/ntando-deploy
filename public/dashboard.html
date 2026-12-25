@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ntando Deploy</title>
+<link rel="stylesheet" href="{{BASE}}/static/dashboard.css">
+</head>
+<body data-base="{{BASE}}" data-root-app="{{ROOT_APP}}">
+<!--AUTH:LOGIN-->
+  <section id="login-view" class="login-wrap">
+    <form id="login-form" class="card login-card">
+      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
+      <p class="muted">Sign in to manage apps, deploys and logs.</p>
+      <label for="login-password">Admin password</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="ADMIN_PASSWORD" required>
+      <button type="submit" class="btn primary" id="login-btn">Sign in</button>
+      <div id="login-error" class="error" role="alert"></div>
+    </form>
+  </section>
+<!--/AUTH:LOGIN-->
+<!--AUTH:DASH-->
+  <div id="dash-view">
+    <header class="topbar">
+      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
+      <div class="top-actions">
+        <span id="storage-pill" class="pill grey" title="Panel storage">storage: ...</span>
+        <button class="btn ghost" id="refresh-btn" title="Refresh">Refresh</button>
+        <a class="btn ghost" href="{{BASE}}/landing" title="Landing page">Landing</a>
+        <button class="btn ghost" id="logout-btn">Logout</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card storage-card">
+        <div class="row between">
+          <div>
+            <h2>Panel storage</h2>
+            <div id="storage-info" class="muted small">Checking...</div>
+          </div>
+          <button class="btn" id="sync-btn">Sync now</button>
+        </div>
+        <div id="storage-msg" class="muted small"></div>
+      </section>
+
+      <section class="card">
+        <div class="row between wrap">
+          <div>
+            <h2>Root app</h2>
+            <div id="rootapp-info" class="muted small">Serve one app at the site root (/); the dashboard moves to /_deploy. Leave empty for the dashboard at /.</div>
+          </div>
+        </div>
+        <div class="row gap">
+          <input id="rootapp-input" placeholder="app slug (e.g. ladybug-cloud) - empty disables">
+          <button class="btn primary" id="btn-save-rootapp" type="button">Save</button>
+        </div>
+        <div id="rootapp-msg" class="muted small"></div>
+      </section>
+
+      <section class="card">
+        <h2>New app</h2>
+        <form id="create-form" class="form-grid">
+          <div class="field">
+            <label for="new-name">Name</label>
+            <input id="new-name" placeholder="My Site" required>
+          </div>
+          <div class="field">
+            <label for="new-type">Type</label>
+            <select id="new-type">
+              <option value="static">static</option>
+              <option value="node">node</option>
+              <option value="bot">bot</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="new-template">Starter template</label>
+            <select id="new-template">
+              <option value="static">Static site</option>
+              <option value="node">Node HTTP server</option>
+              <option value="bot">WhatsApp bot stub</option>
+              <option value="blank">Blank</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="new-command">Command (node/bot)</label>
+            <input id="new-command" placeholder="node index.js">
+          </div>
+          <div class="field checkbox-field">
+            <label><input id="new-autorestart" type="checkbox" checked> Auto restart on crash</label>
+          </div>
+          <div class="field submit-field">
+            <button class="btn primary" type="submit">Create app</button>
+          </div>
+        </form>
+        <div id="create-error" class="error"></div>
+      </section>
+
+      <section class="card">
+        <div class="row between">
+          <h2>Apps</h2>
+          <span id="app-count" class="muted small"></span>
+        </div>
+        <div id="app-list" class="app-list"><div class="muted">Loading...</div></div>
+      </section>
+
+      <section class="card" id="detail-card" hidden>
+        <div class="row between wrap">
+          <div>
+            <h2 id="detail-title">App</h2>
+            <div id="detail-meta" class="muted small"></div>
+          </div>
+          <div class="btn-row" id="detail-actions">
+            <button class="btn" id="btn-start">Start</button>
+            <button class="btn" id="btn-stop">Stop</button>
+            <button class="btn" id="btn-restart">Restart</button>
+            <a class="btn" id="btn-open" target="_blank" rel="noopener">Open</a>
+            <button class="btn danger" id="btn-delete">Delete</button>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div>
+            <h3>Deploy</h3>
+            <div class="deploy-box">
+              <label for="zip-file">Upload zip / tar.gz</label>
+              <div class="row gap">
+                <input id="zip-file" type="file" accept=".zip,.gz,.tgz,.tar.gz">
+                <button class="btn primary" id="btn-zip-deploy">Deploy zip</button>
+              </div>
+              <div class="muted small">Files are extracted into apps/&lt;slug&gt; (a single top-level folder is stripped).</div>
+            </div>
+            <div class="deploy-box">
+              <label for="git-url">Deploy from Git URL</label>
+              <input id="git-url" placeholder="https://github.com/user/repo.git">
+              <div class="row gap">
+                <input id="git-branch" placeholder="branch (optional)">
+                <button class="btn" id="btn-git-deploy">Clone &amp; deploy</button>
+              </div>
+            </div>
+            <div id="deploy-msg" class="muted small"></div>
+          </div>
+
+          <div>
+            <h3>Environment</h3>
+            <textarea id="env-editor" rows="6" spellcheck="false" placeholder="KEY=VALUE&#10;ANOTHER=value"></textarea>
+            <div class="row gap">
+              <button class="btn primary" id="btn-save-env">Save env</button>
+              <span id="env-msg" class="muted small"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="logs-head">
+          <h3>Logs</h3>
+          <div class="row gap">
+            <span id="log-live" class="pill grey">live: off</span>
+            <button class="btn ghost small-btn" id="btn-clear-logs">Clear view</button>
+          </div>
+        </div>
+        <pre id="log-view" class="logs"></pre>
+      </section>
+    </main>
+  </div>
+<!--/AUTH:DASH-->
+<script>window.ND_AUTHED = {{AUTHED}}; window.ND_BASE = "{{BASE}}"; window.ND_ROOT_APP = "{{ROOT_APP}}";</script>
+<script src="{{BASE}}/static/dashboard.js"></script>
+</body>
+</html>
