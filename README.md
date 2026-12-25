@@ -6,7 +6,7 @@
 - **Node apps** — any command such as `node index.js`, reverse-proxied at `/apps/<slug>/` with WebSocket and SSE support.
 - **Bots** — long-running processes (e.g. WhatsApp bot stubs) supervised with auto-restart and log capture.
 
-Everything is plain Node.js >= 18: `http`, `https`, `fs`, `child_process`, `crypto`, `zlib`. **No npm dependencies.** Data lives in `data/apps.json`, `data/settings.json` and `apps/<slug>/`, and can be mirrored to your panel's own storage.
+Everything is plain Node.js >= 18: `http`, `https`, `fs`, `child_process`, `crypto`, `zlib`. **No npm dependencies.** Data lives in `data/apps.json`, `data/settings.json` and `apps/<slug>/`, while the UI lives in `public/`, and can be mirrored to your panel's own storage.
 
 ---
 
@@ -89,6 +89,24 @@ By default the dashboard is at `/` and the deploy API at `/api/*`, and apps live
 - When `ROOT_APP` is unset, everything behaves exactly as before (dashboard at `/`, API at `/api/*`, cookie `Path=/`).
 
 Example: `ROOT_APP=ladybug-cloud` — `https://host/` serves Ladybug Cloud with its `/css/`, `/js/`, `/api/` paths intact, while the deploy dashboard is at `https://host/_deploy` and its API at `https://host/_deploy/api/*`.
+
+## UI files (`public/`)
+
+The dashboard and landing page are real files served from `public/` — `server.js` no longer embeds HTML/CSS/JS:
+
+| File | Purpose |
+| --- | --- |
+| `public/dashboard.html` | Dashboard markup (login view + app panel), with `{{AUTHED}}`, `{{BASE}}`, `{{ROOT_APP}}` placeholders |
+| `public/dashboard.css` | Dashboard styles (dark theme, orange/amber accent) |
+| `public/dashboard.js` | Dashboard logic: login, app list, deploy, env editor, logs SSE, storage card, root-app setting |
+| `public/index.html` | Ntando Deploy landing page (title, what it does, link to the dashboard) |
+| `public/landing.css` | Landing page styles |
+| `public/ntandomods-mark.png` | Ntandomods logo mark (also drawn as inline SVG in the landing page) |
+
+- `renderUI(authed)` reads `public/dashboard.html` from disk (cached in memory, re-read automatically when the file's mtime/size changes), strips the view the visitor does not need, and substitutes `{{AUTHED}}` (`true`/`false`), `{{BASE}}` (`''` or `/_deploy`) and `{{ROOT_APP}}` (slug or empty). The dashboard JS reads `window.ND_AUTHED`, `window.ND_BASE` and `window.ND_ROOT_APP` (set by an inline script) and prefixes every API/SSE/deploy call with `BASE`.
+- `renderLanding()` reads `public/index.html` and substitutes `{{BASE}}` so the "Open dashboard" links point to `/` (no root app) or `/_deploy/` (root app active).
+- **Static assets:** `GET /static/<file>` when no root app is active, and `GET /_deploy/static/<file>` when a `ROOT_APP` is active, serve files from `public/` with correct MIME types and path-traversal protection.
+- **Landing page:** `GET /landing` (or `/_deploy/landing` when a root app is active) serves `public/index.html`. When no root app is active the dashboard stays at `/`; when a root app is active `/` belongs to that app and the dashboard is at `/_deploy`.
 
 ## Auth
 
@@ -228,4 +246,4 @@ When `PANEL_URL` + `PANEL_API_KEY` + `PANEL_SERVER_ID` are set:
 npm test
 ```
 
-`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, newer-wins / missing-dir-only restore rules, and `ROOT_APP` routing (unset → dashboard at `/`; `ROOT_APP=rootapp` → `/` proxies to the app with `/api/ping` and POST bodies, `/_deploy` dashboard, `/_deploy/api/*` with `Path=/_deploy` cookies, `/healthz`, and `/apps/rootapp/` still working). It prints a pass/fail summary and exits non-zero on failure.
+`test/deploy.test.js` boots the real server as a child process on a random port with temp `DATA_DIR`/`APPS_DIR`, and checks: healthz, auth (401s, cookie login, bearer token), static template serving, subdomain routing, pure-JS zip deploy (including traversal safety), node template + proxy, env update, logs + SSE, start/stop/restart, auto-restart after crash, bot stub, git deploy (local `file://` repo, skipped if git is missing), panel storage sync to a local mock panel, `lib/panel` put/get round-trip with a 504 retry, delete, boot restore after a simulated disk wipe, newer-wins / missing-dir-only restore rules, and `ROOT_APP` routing (unset → dashboard at `/`; `ROOT_APP=rootapp` → `/` proxies to the app with `/api/ping` and POST bodies, `/_deploy` dashboard, `/_deploy/api/*` with `Path=/_deploy` cookies, `/healthz`, and `/apps/rootapp/` still working), plus the `public/` UI split (dashboard.html/dashboard.css/dashboard.js/index.html/landing.css served statically with mime types, placeholder substitution, traversal blocked, `/landing` links, and no embedded `<style>`/markup left in `server.js`). It prints a pass/fail summary and exits non-zero on failure.
