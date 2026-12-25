@@ -707,6 +707,165 @@ function createMockPanel() {
       const page = await c.get(`/apps/${staticApp.slug}/`);
       assert.ok(page.text.includes('local-kept'), 'existing local app dir was not overwritten by remote zip');
     });
+
+    /* ---------------- ROOT_APP ---------------- */
+    await test('ROOT_APP unset: dashboard stays at / and API at /api/*', async () => {
+      const dash = await c.get('/');
+      assert.strictEqual(dash.status, 200);
+      assert.ok(dash.text.includes('id="app-list"'), 'dashboard at /');
+      assert.ok(dash.text.includes("var BASE = \"\""), 'dashboard base is empty when ROOT_APP is unset');
+      const apps = await c.get('/api/apps');
+      assert.strictEqual(apps.status, 200);
+      assert.ok(Array.isArray(apps.json.apps));
+      const login = await c.get('/_deploy/api/apps');
+      assert.strictEqual(login.status, 404, '/_deploy is not special when ROOT_APP is unset');
+    });
+
+    await test('ROOT_APP=rootapp: app served at /, dashboard + API under /_deploy, /apps/<slug>/ still works', async () => {
+      const TMP2 = path.join(TMP, 'rootapp');
+      const DATA2 = path.join(TMP2, 'data');
+      const APPS2 = path.join(TMP2, 'apps');
+      const PORT2 = await freePort();
+      const pr2 = await freePort();
+      const child2 = startServer({
+        PORT: String(PORT2), BIND: '127.0.0.1', ADMIN_PASSWORD,
+        DATA_DIR: DATA2, APPS_DIR: APPS2, PORT_RANGE: `${pr2}-${pr2 + 30}`,
+        ROOT_APP: 'rootapp', DEPLOY_DOMAIN: '',
+      });
+      try {
+        await waitForPort(PORT2);
+        const c2 = makeClient(`http://127.0.0.1:${PORT2}`);
+
+        // Before the app exists, ROOT_APP is inert: dashboard at /.
+        const before = await c2.get('/');
+        assert.strictEqual(before.status, 200);
+        assert.ok(before.text.includes('id="login-form"'), 'dashboard at / while root app does not exist yet');
+
+        const login0 = await c2.post('/api/login', { password: ADMIN_PASSWORD });
+        assert.strictEqual(login0.status, 200);
+        assert.ok(/Path=\/(;|$)/.test(login0.headers.get('set-cookie') || ''), 'cookie Path=/ when ROOT_APP is inactive');
+
+        // Create the root app (node) and deploy a tiny app that serves HTML at / and JSON at /api/ping.
+        const created = await c2.post('/api/apps', { name: 'Root App', slug: 'rootapp', type: 'node', template: 'node', autoRestart: true });
+        assert.strictEqual(created.status, 201, created.text);
+        const rootApp = created.json.app;
+        const indexJs = [
+          "const http = require('http');",
+          "const PORT = Number(process.env.PORT) || 3000;",
+          "http.createServer((req, res) => {",
+          "  if (req.url === '/api/ping') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ pong: true, method: req.method, url: req.url })); }",
+          "  if (req.url === '/echo' && req.method === 'POST') { let b = ''; req.on('data', (c) => b += c); req.on('end', () => { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('echo:' + b); }); return; }",
+          "  res.writeHead(200, { 'Content-Type': 'text/html' });",
+          "  res.end('<!doctype html><html><head><link rel=\"stylesheet\" href=\"/css/app.css\"></head><body>ROOT APP HOME</body></html>');",
+          "}).listen(PORT, '0.0.0.0');",
+        ].join('\n');
+        // Once the app exists ROOT_APP is active: the API moved to /_deploy/api/*.
+        const anon0 = makeClient(`http://127.0.0.1:${PORT2}`);
+        const loginAtDeploy = await anon0.post('/_deploy/api/login', { password: ADMIN_PASSWORD });
+        assert.strictEqual(loginAtDeploy.status, 200, loginAtDeploy.text);
+        const dep = await anon0.post(`/_deploy/api/apps/${rootApp.id}/deploy`, zip.createZip([{ name: 'index.js', data: indexJs }]), { headers: { 'Content-Type': 'application/octet-stream' } });
+        assert.strictEqual(dep.status, 200, dep.text);
+
+        // Wait for the root app to be running and serving /api/ping at the site root.
+        let running = false;
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
+          const probe = await fetch(`http://127.0.0.1:${PORT2}/api/ping`).catch(() => null);
+          if (probe && probe.status === 200) { running = true; break; }
+          await sleep(150);
+        }
+        assert.ok(running, 'root app started and is proxied at /');
+
+        // 1. / now proxies to the root app
+        let home;
+        for (let i = 0; i < 40; i++) {
+          home = await c2.get('/');
+          if (home.status === 200 && home.text.includes('ROOT APP HOME')) break;
+          await sleep(150);
+        }
+        assert.strictEqual(home.status, 200, 'root / status');
+        assert.ok(home.text.includes('ROOT APP HOME'), 'root app HTML at /: ' + home.text.slice(0, 100));
+        assert.ok(/text\/html/.test(home.headers.get('content-type')), 'html content type');
+        assert.ok(home.text.includes('href="/css/app.css"'), 'root-absolute asset path untouched (root app owns /css)');
+
+        const ping = await c2.get('/api/ping');
+        assert.strictEqual(ping.status, 200);
+        assert.strictEqual(ping.json.pong, true);
+        assert.strictEqual(ping.json.url, '/api/ping');
+
+        // deploy API is NOT at /api/* anymore - that path belongs to the root app
+        const shadowed = await c2.get('/api/apps');
+        assert.ok(!shadowed.json || !Array.isArray(shadowed.json.apps), '/api/apps is routed to the root app, not the deploy API');
+
+        // POST body forwarding to the root app
+        const echo = await c2.post('/echo', 'hello-root');
+        assert.strictEqual(echo.status, 200);
+        assert.strictEqual(echo.text, 'echo:hello-root');
+
+        // 2. /_deploy serves the dashboard (login form when unauthenticated)
+        const anon = makeClient(`http://127.0.0.1:${PORT2}`);
+        for (const p of ['/_deploy', '/_deploy/']) {
+          const d = await anon.get(p);
+          assert.strictEqual(d.status, 200, p);
+          assert.ok(d.text.includes('id="login-form"'), p + ' shows login');
+          assert.ok(d.text.includes('var BASE = "/_deploy"'), p + ' embeds BASE=/_deploy');
+        }
+        const unauth = await anon.get('/_deploy/api/apps');
+        assert.strictEqual(unauth.status, 401, '/_deploy/api/* requires auth');
+        const oldApi = await anon.get('/_deploy/api/login');
+        assert.ok(oldApi.status === 401 || oldApi.status === 404, 'GET on login is not open data: ' + oldApi.status);
+
+        // 3. login at /_deploy/api/login sets a cookie scoped to /_deploy
+        const login = await anon.post('/_deploy/api/login', { password: ADMIN_PASSWORD });
+        assert.strictEqual(login.status, 200, login.text);
+        const sc = login.headers.get('set-cookie') || '';
+        assert.ok(/Path=\/_deploy(;|$)/.test(sc), 'cookie Path=/_deploy: ' + sc);
+        assert.ok(/HttpOnly/i.test(sc));
+
+        const apps = await anon.get('/_deploy/api/apps');
+        assert.strictEqual(apps.status, 200, apps.text);
+        assert.ok(apps.json.apps.some((a) => a.slug === 'rootapp'));
+        const dashAuthed = await anon.get('/_deploy/');
+        assert.ok(dashAuthed.text.includes('id="app-list"'), 'dashboard visible when logged in');
+        const me = await anon.get('/_deploy/api/me');
+        assert.strictEqual(me.json.base, '/_deploy');
+        assert.strictEqual(me.json.rootAppActive, true);
+
+        // settings endpoint reports root app config
+        const st = await anon.get('/_deploy/api/settings');
+        assert.strictEqual(st.json.rootApp, 'rootapp');
+        assert.strictEqual(st.json.active, true);
+        assert.strictEqual(st.json.envRootApp, 'rootapp');
+
+        // 4. /healthz still works
+        const hz = await anon.get('/healthz');
+        assert.strictEqual(hz.status, 200);
+        assert.strictEqual(hz.json.ok, true);
+
+        // 5. /apps/rootapp/ still proxies to the same app
+        const viaApps = await anon.get('/apps/rootapp/');
+        assert.strictEqual(viaApps.status, 200);
+        assert.ok(viaApps.text.includes('ROOT APP HOME'));
+        const viaAppsPing = await anon.get('/apps/rootapp/api/ping');
+        assert.strictEqual(viaAppsPing.status, 200);
+        assert.strictEqual(viaAppsPing.json.pong, true);
+
+        // 6. logout clears the cookie on the /_deploy path
+        const out = await anon.post('/_deploy/api/logout');
+        assert.strictEqual(out.status, 200);
+        assert.ok(/Path=\/_deploy(;|$)/.test(out.headers.get('set-cookie') || ''), 'logout cookie Path=/_deploy');
+
+        // 7. settings can disable root app at runtime (dashboard moves back to /)
+        const anon2 = makeClient(`http://127.0.0.1:${PORT2}`);
+        await anon2.post('/_deploy/api/login', { password: ADMIN_PASSWORD });
+        const off = await anon2.put('/_deploy/api/settings', { rootApp: '' });
+        assert.strictEqual(off.status, 200, off.text);
+        // env ROOT_APP still wins in this process, so it stays active
+        assert.strictEqual(off.json.active, true, 'ROOT_APP env overrides stored setting');
+      } finally {
+        await stopServer(child2);
+      }
+    });
   } finally {
     await stopServer(child);
     await panelMock.close();
