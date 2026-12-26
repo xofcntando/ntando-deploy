@@ -264,6 +264,7 @@ function normalizeLoadedApp(a) {
     env: (a.env && typeof a.env === 'object' && !Array.isArray(a.env)) ? a.env : {},
     autoRestart: a.autoRestart !== undefined ? !!a.autoRestart : a.type !== 'static',
     baseRewrite: a.baseRewrite !== undefined ? !!a.baseRewrite : true,
+    domains: normDomains(a.domains),
     createdAt: a.createdAt || new Date().toISOString(),
     status: 'stopped',
     pid: null,
@@ -293,6 +294,22 @@ function saveApps() {
   if (saveTimer.unref) saveTimer.unref();
 }
 
+/** Custom hostnames for an app: lower-cased, valid DNS names only, de-duplicated. */
+function normDomains(list) {
+  const raw = Array.isArray(list) ? list : String(list || '').split(/[\s,]+/);
+  const out = [];
+  for (const d of raw) {
+    const h = String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[\/:].*$/, '').replace(/\.$/, '');
+    if (h && h.length <= 253 && /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h) && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
+function appForHost(req) {
+  const host = String(req.headers.host || '').toLowerCase().split(':')[0];
+  return host ? apps.find((a) => Array.isArray(a.domains) && a.domains.includes(host)) || null : null;
+}
+
 function publicApp(a) {
   return {
     id: a.id, name: a.name, slug: a.slug, type: a.type, command: a.command, port: a.port,
@@ -300,6 +317,7 @@ function publicApp(a) {
     pid: a.pid, lastExit: a.lastExit,
     url: '/apps/' + a.slug + '/',
     domain: DEPLOY_DOMAIN ? `${a.slug}.${DEPLOY_DOMAIN}` : null,
+    domains: a.domains || [],
   };
 }
 
@@ -859,6 +877,7 @@ function createApp(body) {
     env,
     autoRestart: body.autoRestart !== undefined ? !!body.autoRestart : finalType !== 'static',
     baseRewrite: body.baseRewrite !== undefined ? !!body.baseRewrite : true,
+    domains: [],
     createdAt: new Date().toISOString(),
     status: 'stopped',
     pid: null,
@@ -1135,6 +1154,10 @@ function matchAppRequest(req) {
   const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
   const search = qIndex >= 0 ? rawUrl.slice(qIndex) : '';
 
+  // 0. Custom domain routing: an app's own hostname serves it at the root
+  const hostApp = appForHost(req);
+  if (hostApp) return { app: hostApp, targetPath: (pathname || '/') + search, subdomain: true };
+
   // 1. Subdomain routing: <slug>.<DEPLOY_DOMAIN>
   if (DEPLOY_DOMAIN) {
     const host = String(req.headers.host || '').toLowerCase().split(':')[0];
@@ -1297,6 +1320,12 @@ async function handleApi(req, res, url) {
       if (body.command !== undefined && app.type !== 'static') app.command = String(body.command).trim() || app.command;
       if (body.autoRestart !== undefined) app.autoRestart = !!body.autoRestart;
       if (body.baseRewrite !== undefined) app.baseRewrite = !!body.baseRewrite;
+      if (body.domains !== undefined) {
+        const list = normDomains(body.domains);
+        const clash = list.find((d) => apps.some((o) => o !== app && (o.domains || []).includes(d)));
+        if (clash) return sendError(res, 409, clash + ' is already used by another app');
+        app.domains = list;
+      }
       if (body.env !== undefined && body.env && typeof body.env === 'object' && !Array.isArray(body.env)) {
         const env = {};
         for (const [k, v] of Object.entries(body.env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) env[k] = String(v);
@@ -1506,6 +1535,9 @@ const server = http.createServer(async (req, res) => {
         apps: apps.length, storage: panel.status().ready, time: new Date().toISOString(),
       });
     }
+
+    // Custom domains: an app's own hostname routes every path to that app.
+    if (appForHost(req) && handleAppRequest(req, res)) return;
 
     // Subdomain apps: <slug>.<DEPLOY_DOMAIN> routes every path to that app.
     if (DEPLOY_DOMAIN) {

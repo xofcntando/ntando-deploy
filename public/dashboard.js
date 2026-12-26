@@ -144,8 +144,10 @@
     $('btn-stop').style.display = app.type === 'static' ? 'none' : '';
     $('btn-restart').style.display = app.type === 'static' ? 'none' : '';
     if (document.activeElement !== $('env-editor')) {
-      $('env-editor').value = Object.keys(app.env || {}).map(function (k) { return k + '=' + app.env[k]; }).join('\\n');
+      $('env-editor').value = Object.keys(app.env || {}).map(function (k) { return k + '=' + app.env[k]; }).join('\n');
     }
+    if (document.activeElement !== $('domains-input')) $('domains-input').value = (app.domains || []).join(', ');
+    $('domains-hint').textContent = app.domain ? 'Also served at ' + app.domain + '. ' : 'Point the domain at this server first, then add it here.';
     if (state.logAppId !== app.id) {
       state.logAppId = app.id;
       state.logs = [];
@@ -162,7 +164,7 @@
       var cls = e.s === 'stderr' ? 'log-stderr' : (e.s === 'system' ? 'log-system' : 'log-stdout');
       var line = document.createElement('span');
       line.className = cls;
-      line.textContent = '[' + new Date(e.t).toLocaleTimeString() + '] [' + e.s + '] ' + e.m + '\\n';
+      line.textContent = '[' + new Date(e.t).toLocaleTimeString() + '] [' + e.s + '] ' + e.m + '\n';
       view.appendChild(line);
     });
     if (atBottom) view.scrollTop = view.scrollHeight;
@@ -300,12 +302,21 @@
       .then(function () { $('btn-git-deploy').disabled = false; });
   });
 
+  $('btn-save-domains').addEventListener('click', function () {
+    var a = selectedApp();
+    if (!a) return;
+    var list = $('domains-input').value.split(/[\s,]+/).filter(Boolean);
+    api('/api/apps/' + encodeURIComponent(a.id), { method: 'PATCH', body: JSON.stringify({ domains: list }) })
+      .then(function () { $('domains-msg').textContent = 'Saved. Each domain now opens this app at its root.'; return loadApps(); })
+      .catch(function (e) { $('domains-msg').textContent = e.message; });
+  });
+
   $('btn-save-env').addEventListener('click', function () {
     var a = selectedApp();
     if (!a) return;
     var env = {};
     var bad = null;
-    $('env-editor').value.split('\\n').forEach(function (line) {
+    $('env-editor').value.split(/\r?\n/).forEach(function (line) {
       var t = line.trim();
       if (!t || t.charAt(0) === '#') return;
       var i = t.indexOf('=');

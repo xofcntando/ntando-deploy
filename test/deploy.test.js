@@ -358,6 +358,25 @@ function createMockPanel() {
       assert.ok(got.body.includes('My Static Site'), got.body.slice(0, 120));
     });
 
+    await test('custom domains: an app answers on its own hostname, duplicates are rejected', async () => {
+      const mk = await c.post('/api/apps', { name: 'Domain Site', type: 'static', template: 'static' });
+      const mk2 = await c.post('/api/apps', { name: 'Other Site', type: 'static', template: 'static' });
+      const a = mk.json.app, b = mk2.json.app;
+      const set = await c.req('PATCH', '/api/apps/' + a.id, { body: { domains: ['Shop.Example.com', 'bad host', 'https://www.example.com/x'] } });
+      assert.strictEqual(set.status, 200, set.text);
+      assert.deepStrictEqual(set.json.app.domains, ['shop.example.com', 'www.example.com']);
+      const dup = await c.req('PATCH', '/api/apps/' + b.id, { body: { domains: ['shop.example.com'] } });
+      assert.strictEqual(dup.status, 409);
+      const got = await new Promise((resolve, reject) => {
+        const rq = http.request({ host: '127.0.0.1', port: PORT, path: '/', headers: { Host: 'www.example.com' } }, (res) => {
+          let body = ''; res.on('data', (d) => { body += d.toString(); }); res.on('end', () => resolve({ status: res.statusCode, body }));
+        });
+        rq.on('error', reject); rq.end();
+      });
+      assert.strictEqual(got.status, 200);
+      assert.ok(got.body.includes('Domain Site'), got.body.slice(0, 120));
+    });
+
     await test('deploy a zip upload (pure-JS zip) to the static app', async () => {
       const buf = zip.createZip([
         { name: 'site/index.html', data: '<h1>zip-deployed</h1>' },
