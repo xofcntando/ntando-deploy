@@ -64,7 +64,7 @@ h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(2.8rem
 .term-bar { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,.06); color: var(--muted); font: .74rem var(--font-mono); }
 .term-bar i { width: 9px; height: 9px; border-radius: 50%; background: #2c3550; display: block; }
 .term-bar span { margin-left: auto; }
-.term-body { margin: 0; padding: 16px 16px 18px; font: .78rem/1.85 var(--font-mono); color: #d7dbea; white-space: pre-wrap; word-break: break-word; }
+.term-body { margin: 0; padding: 16px 16px 18px; font: .78rem/1.85 var(--font-mono); color: #d7dbea; white-space: normal; word-break: break-word; }
 .t-line { display: block; }
 .t-p { color: var(--lamp); margin-right: 6px; }
 .t-dim { color: #7c86a4; }
