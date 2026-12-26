@@ -78,18 +78,25 @@
     });
   }
 
+  function setStats() {
+    var running = state.apps.filter(function (a) { return a.status === 'running'; }).length;
+    var bad = state.apps.filter(function (a) { return a.status === 'crashed'; }).length;
+    if ($('stat-apps')) { $('stat-apps').textContent = state.apps.length; $('stat-running').textContent = running; $('stat-attention').textContent = bad; }
+  }
+
   function renderApps() {
     var list = $('app-list');
     $('app-count').textContent = state.apps.length + ' app' + (state.apps.length === 1 ? '' : 's');
     if (!state.apps.length) {
-      list.innerHTML = '<div class="muted">No apps yet. Create one above.</div>';
+      list.innerHTML = '<div class="empty">Nothing is deployed yet. Create an app above, or deploy a zip or Git URL.</div>';
+      setStats();
       return;
     }
     list.innerHTML = state.apps.map(function (a) {
       var pillCls = statusClass(a.status);
       var active = a.id === state.selectedId ? ' active' : '';
       var sub = a.type + ' | ' + (a.type === 'static' ? 'served directly' : ('port ' + (a.port || '-') + ' | ' + esc(a.command))) + ' | /apps/' + esc(a.slug) + '/';
-      return '<div class="app-row' + active + '" data-id="' + esc(a.id) + '">' +
+      return '<div class="app-row is-' + esc(a.status) + active + '" data-id="' + esc(a.id) + '">' +
         '<div class="app-main">' +
           '<div class="app-name">' + esc(a.name) + ' <span class="pill orange">' + esc(a.type) + '</span> <span class="pill ' + pillCls + '">' + esc(a.status) + '</span></div>' +
           '<div class="app-sub">' + sub + '</div>' +
@@ -103,6 +110,7 @@
         '</div>' +
       '</div>';
     }).join('');
+    setStats();
   }
 
   function loadApps() {

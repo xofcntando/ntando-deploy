@@ -3,35 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ntando Deploy</title>
+<title>Ntando Deploy - the gateway to hosting</title>
+<meta name="theme-color" content="#0b0e17">
+<link rel="icon" href="{{BASE}}/static/ntandomods-mark.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="{{BASE}}/static/dashboard.css">
 </head>
 <body data-base="{{BASE}}" data-root-app="{{ROOT_APP}}">
 <!--AUTH:LOGIN-->
   <section id="login-view" class="login-wrap">
-    <form id="login-form" class="card login-card">
-      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
-      <p class="muted">Sign in to manage apps, deploys and logs.</p>
-      <label for="login-password">Admin password</label>
-      <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="ADMIN_PASSWORD" required>
-      <button type="submit" class="btn primary" id="login-btn">Sign in</button>
-      <div id="login-error" class="error" role="alert"></div>
+    <form id="login-form" class="login-card">
+      <div class="gate-face">
+        <img class="gate-logo" src="{{BASE}}/static/ntandomods-mark.png" alt="">
+        <div class="brand"><span>Ntando <b>Deploy</b></span></div>
+        <p class="tagline">The gateway to hosting. Sign in to manage your apps.</p>
+        <label for="login-password">Admin password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter your admin password" required>
+        <button type="submit" class="btn primary" id="login-btn">Sign in</button>
+        <div id="login-error" class="error" role="alert"></div>
+      </div>
     </form>
   </section>
 <!--/AUTH:LOGIN-->
 <!--AUTH:DASH-->
   <div id="dash-view">
-    <header class="topbar"><img class="brand-logo" src="{{BASE}}/static/ntandomods-mark.png" alt="Ntandomods logo">
-      <div class="brand"><span class="brand-dot"></span><span>Ntando <b>Deploy</b></span></div>
+    <header class="topbar">
+      <div class="brand"><img class="brand-logo" src="{{BASE}}/static/ntandomods-mark.png" alt=""><span>Ntando <b>Deploy</b></span></div>
       <div class="top-actions">
         <span id="storage-pill" class="pill grey" title="Panel storage">storage: ...</span>
         <button class="btn ghost" id="refresh-btn" title="Refresh">Refresh</button>
-        <a class="btn ghost" href="{{BASE}}/landing" title="Landing page">Landing</a>
+        <a class="btn ghost" href="{{BASE}}/landing" title="About Ntando Deploy">About</a>
         <button class="btn ghost" id="logout-btn">Logout</button>
       </div>
     </header>
 
     <main class="layout">
+      <section class="stats" aria-label="Overview">
+        <div class="stat"><div class="stat-n" id="stat-apps">-</div><div class="stat-l">apps deployed</div></div>
+        <div class="stat"><div class="stat-n live" id="stat-running">-</div><div class="stat-l">running now</div></div>
+        <div class="stat"><div class="stat-n" id="stat-attention">-</div><div class="stat-l">need attention</div></div>
+      </section>
+
       <section class="card storage-card">
         <div class="row between">
           <div>

@@ -3,119 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ntando Deploy — self-hosted app &amp; bot deployment</title>
-<meta name="description" content="Ntando Deploy is a zero-dependency Node.js deployment server: deploy static sites, Node apps and bots from a zip or Git URL, watch live logs, and mirror everything to your panel storage.">
+<title>Ntando Deploy - the gateway to hosting</title>
+<meta name="description" content="Ntando Deploy is the gateway to hosting: put static sites, Node apps and bots live from a zip or Git URL, with one public port, live logs and panel storage backup.">
+<meta name="theme-color" content="#0b0e17">
+<link rel="icon" href="{{BASE}}/static/ntandomods-mark.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="{{BASE}}/static/landing.css">
 </head>
 <body data-base="{{BASE}}">
-<div class="glow glow-a"></div>
-<div class="glow glow-b"></div>
 
-<header class="nav"><img class="brand-logo" src="{{BASE}}/static/ntandomods-mark.png" alt="Ntandomods logo">
-  <a class="brand" href="{{BASE}}/landing">
-    <span class="mark" aria-hidden="true">
-      <svg viewBox="0 0 64 64" width="34" height="34" role="img" aria-label="Ntandomods mark">
-        <defs>
-          <linearGradient id="nd-g1" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#ffb347"/>
-            <stop offset="0.55" stop-color="#ff8a1f"/>
-            <stop offset="1" stop-color="#e8590c"/>
-          </linearGradient>
-        </defs>
-        <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#nd-g1)"/>
-        <path d="M19 45V19h6.4l13.2 17.6V19H45v26h-6.4L25.4 27.4V45z" fill="#140b02"/>
-        <circle cx="49" cy="15" r="6" fill="#ffe2b8"/>
-      </svg>
-    </span>
+<header class="nav">
+  <a class="brand" href="{{BASE}}/landing" aria-label="Ntando Deploy home">
+    <img class="brand-logo" src="{{BASE}}/static/ntandomods-mark.png" alt="" width="36" height="36">
     <span class="brand-text">Ntando <b>Deploy</b></span>
-    <span class="brand-by">by Ntandomods</span>
   </a>
-  <nav class="nav-links">
+  <nav class="nav-links" aria-label="Main">
+    <a href="#routes">Routes</a>
     <a href="#features">Features</a>
-    <a href="#deploy">Deploy</a>
-    <a href="#storage">Storage</a>
+    <a href="#start">Get started</a>
+    <a href="#storage">Backup</a>
     <a class="btn primary" href="{{BASE}}/">Open dashboard</a>
   </nav>
 </header>
 
 <main>
   <section class="hero">
-    <div class="eyebrow"><span class="dot"></span> Self-hosted · zero dependencies · Node.js 18+</div>
-    <h1>Ship web apps &amp; bots<br><span class="grad">straight from your panel.</span></h1>
-    <p class="lede">
-      <strong>Ntando Deploy</strong> is a tiny Node.js deployment server that runs on your own Pterodactyl / X Systems
-      server. Upload a zip or point at a Git repo, and it supervises your app, proxies it on your single public port,
-      streams its logs, and mirrors everything to your panel storage.
-    </p>
-    <div class="cta">
-      <a class="btn primary big" href="{{BASE}}/">Open dashboard <span aria-hidden="true">→</span></a>
-      <a class="btn big" href="#deploy">How it works</a>
+    <div class="hero-copy">
+      <h1>The gateway to hosting.</h1>
+      <p class="lede">
+        Put a website, a Node app or a WhatsApp bot live through one door. Upload a zip or paste a Git URL.
+        Ntando Deploy runs it, serves it on your single public port and keeps its logs open for you.
+      </p>
+      <div class="cta">
+        <a class="btn primary big" href="{{BASE}}/">Open dashboard</a>
+        <a class="btn big" href="#routes">See how traffic flows</a>
+      </div>
+      <p class="hero-note">Runs on any Node.js 18+ server. No npm packages to install.</p>
     </div>
-    <div class="hero-note">
-      Dashboard lives at <code>{{BASE}}/</code> — sign in with your <code>ADMIN_PASSWORD</code>.
+
+    <div class="gate" aria-label="A deploy running through the gate">
+      <div class="gate-arch">
+        <div class="gate-light"></div>
+        <div class="gate-inner">
+          <div class="term" role="img" aria-label="Terminal showing an app being deployed and going live">
+            <div class="term-bar"><i></i><i></i><i></i><span>deploy</span></div>
+            <pre class="term-body" id="term-body"><span class="t-line"><span class="t-p">$</span> ship my-bot --git github.com/you/my-bot</span>
+<span class="t-line t-dim">cloning main</span>
+<span class="t-line t-dim">installing dependencies</span>
+<span class="t-line t-dim">starting on port 4100</span>
+<span class="t-line t-ok">live at /apps/my-bot/</span></pre>
+          </div>
+        </div>
+      </div>
+      <div class="gate-step"></div>
+    </div>
+  </section>
+
+  <section id="routes" class="section routes">
+    <div class="section-head">
+      <h2>One public port. Every app behind it.</h2>
+      <p>Visitors only ever see your server's address. The gateway decides where each request goes.</p>
+    </div>
+    <div class="board" role="table" aria-label="Routing table">
+      <div class="board-row board-head" role="row"><span role="columnheader">Request</span><span role="columnheader">What answers</span><span role="columnheader">How</span></div>
+      <div class="board-row" role="row"><code>/</code><span>Dashboard and login</span><span class="how">built in</span></div>
+      <div class="board-row" role="row"><code>/apps/shop/</code><span>A static site</span><span class="how">served directly</span></div>
+      <div class="board-row" role="row"><code>/apps/api/</code><span>A Node app on port 4101</span><span class="how">reverse proxy, WebSockets and SSE</span></div>
+      <div class="board-row" role="row"><code>/apps/bot/</code><span>A bot on port 4102</span><span class="how">reverse proxy with health endpoint</span></div>
+      <div class="board-row" role="row"><code>shop.your-domain.com</code><span>Any app, on its own subdomain</span><span class="how">set <code>DEPLOY_DOMAIN</code></span></div>
+      <div class="board-row" role="row"><code>/</code><span>One app takes over the site root</span><span class="how">set <code>ROOT_APP</code></span></div>
     </div>
   </section>
 
   <section id="features" class="section">
-    <h2 class="section-title">Everything you need to run apps on one port</h2>
-    <div class="grid">
-      <article class="card">
-        <div class="ico">⚡</div>
-        <h3>Deploy any way</h3>
-        <p>Upload a <code>.zip</code> or <code>.tar.gz</code> (unzipped in pure JS, no <code>unzip</code> binary), clone a Git URL with an optional branch, or start from a starter template: static site, Node HTTP server, WhatsApp bot stub.</p>
-      </article>
-      <article class="card">
-        <div class="ico">🔀</div>
-        <h3>One public port</h3>
-        <p>Static apps are served directly and Node/bot apps are reverse-proxied at <code>/apps/&lt;slug&gt;/</code> with WebSocket upgrades, streaming and SSE. Set <code>DEPLOY_DOMAIN</code> for per-app subdomains, or <code>ROOT_APP</code> to put one app at <code>/</code>.</p>
-      </article>
-      <article class="card">
-        <div class="ico">🛡️</div>
-        <h3>Process supervisor</h3>
-        <p>Start, stop and restart apps from the dashboard. Crashed apps auto-restart with backoff (max 5 in 5 minutes), and stop gracefully with <code>SIGTERM</code> then <code>SIGKILL</code>.</p>
-      </article>
-      <article class="card">
-        <div class="ico">📜</div>
-        <h3>Live logs</h3>
-        <p>Every app's stdout/stderr is captured into a 500-line ring buffer, readable from the API and streamed live to the dashboard over Server-Sent Events.</p>
-      </article>
-      <article class="card">
-        <div class="ico">🔐</div>
-        <h3>Locked down</h3>
-        <p>Password login sets a signed HttpOnly cookie (secret persisted in <code>data/secret</code>), plus a bearer <code>DEPLOY_TOKEN</code> for API clients. Health check at <code>/healthz</code>.</p>
-      </article>
-      <article class="card">
-        <div class="ico">☁️</div>
-        <h3>Panel storage mirror</h3>
-        <p>With your panel client API key set, <code>data/apps.json</code> and each app's files are zipped to <code>PANEL_DIR</code> on a loop and on deploy/stop, then restored on boot after a wipe — newer wins, existing local files are kept.</p>
-      </article>
+    <div class="section-head">
+      <h2>What it does once your app is inside</h2>
     </div>
+    <dl class="ledger">
+      <div class="ledger-row">
+        <dt>Deploy any way</dt>
+        <dd>Upload a <code>.zip</code> or <code>.tar.gz</code> (unpacked in pure JavaScript, no <code>unzip</code> needed), clone a Git URL with an optional branch, or start from a template: static site, Node HTTP server or WhatsApp bot stub.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Keeps apps alive</dt>
+        <dd>Start, stop and restart from the dashboard. A crashed app restarts itself with backoff, up to 5 times in 5 minutes. Stops are graceful: <code>SIGTERM</code> first, <code>SIGKILL</code> only if needed.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Logs you can watch</dt>
+        <dd>Each app's output is kept in a 500-line buffer. Read it through the API or watch it stream live in the dashboard.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>A locked door</dt>
+        <dd>Sign in with your admin password and get a signed, HttpOnly session cookie. API clients use a bearer <code>DEPLOY_TOKEN</code>. Failed logins are rate limited. <code>/healthz</code> stays open for uptime checks.</dd>
+      </div>
+      <div class="ledger-row">
+        <dt>Paths that just work</dt>
+        <dd>Apps written for the site root keep working under <code>/apps/&lt;slug&gt;/</code>. Links, stylesheets, images, redirects, fetch calls and WebSockets are rewritten on the way through.</dd>
+      </div>
+    </dl>
   </section>
 
-  <section id="deploy" class="section">
+  <section id="start" class="section start">
+    <div class="section-head">
+      <h2>From empty server to live app</h2>
+    </div>
     <div class="split">
-      <div>
-        <h2 class="section-title left">From zero to running in a minute</h2>
-        <ol class="steps">
-          <li><b>Upload</b> the Ntando Deploy files to your panel Node.js server and set the startup file to <code>server.js</code>.</li>
-          <li><b>Set</b> <code>ADMIN_PASSWORD</code> (and optionally <code>ROOT_APP</code>, <code>DEPLOY_DOMAIN</code>, <code>PANEL_*</code>) in the panel's environment variables.</li>
-          <li><b>Open</b> the allocated port, sign in, create an app from a template or deploy a zip / Git URL.</li>
-          <li><b>Visit</b> <code>/apps/&lt;slug&gt;/</code> — or the site root if that app is your <code>ROOT_APP</code>.</li>
-        </ol>
-      </div>
-      <pre class="code"><span class="c"># on the panel Node.js server</span>
-export ADMIN_PASSWORD=<span class="s">"a-long-random-password"</span>
-export PORT=<span class="n">3000</span>
+      <ol class="steps">
+        <li><b>Upload</b> the Ntando Deploy files to your Node.js server and set the startup file to <code>server.js</code>.</li>
+        <li><b>Set</b> <code>ADMIN_PASSWORD</code> in the server's variables. Add <code>ROOT_APP</code>, <code>DEPLOY_DOMAIN</code> or the <code>PANEL_*</code> values if you need them.</li>
+        <li><b>Open</b> your server's address, sign in and create an app, or deploy a zip or Git URL.</li>
+        <li><b>Visit</b> <code>/apps/&lt;slug&gt;/</code>, or the site root if that app is your <code>ROOT_APP</code>.</li>
+      </ol>
+      <pre class="code"><span class="c"># environment variables</span>
+<span class="k">ADMIN_PASSWORD</span>=<span class="s">a-long-random-password</span>
 
-<span class="c"># optional: one app at / , dashboard at /_deploy</span>
-export ROOT_APP=<span class="s">ladybug-cloud</span>
+<span class="c"># optional: one app at the site root</span>
+<span class="k">ROOT_APP</span>=<span class="s">my-site</span>
 
-<span class="c"># optional: mirror data to panel storage</span>
-export PANEL_URL=<span class="s">https://panel.example.com</span>
-export PANEL_API_KEY=<span class="s">ptlc_...</span>
-export PANEL_SERVER_ID=<span class="s">f2d2f22c</span>
-export PANEL_DIR=<span class="s">/deploy</span>
+<span class="c"># optional: back up to panel storage</span>
+<span class="k">PANEL_URL</span>=<span class="s">https://panel.example.com</span>
+<span class="k">PANEL_API_KEY</span>=<span class="s">your-client-api-key</span>
+<span class="k">PANEL_SERVER_ID</span>=<span class="s">a1b2c3d4</span>
 
+<span class="c"># start</span>
 node server.js</pre>
     </div>
   </section>
@@ -123,25 +135,37 @@ node server.js</pre>
   <section id="storage" class="section">
     <div class="banner">
       <div>
-        <h2>Local disk is primary. The panel is your safety net.</h2>
-        <p>Apps live in <code>apps/&lt;slug&gt;/</code> and metadata in <code>data/apps.json</code>. The panel mirror is a backup for wiped disks — a panel server is not object storage, so don't rely on it as the only copy.</p>
+        <h2>Your disk is the source. Your panel is the safety net.</h2>
+        <p>Apps live in <code>apps/&lt;slug&gt;/</code> and their list in <code>data/apps.json</code>. With a panel API key set, both are zipped to panel storage on a loop and after every deploy or stop, then restored on boot if the disk was wiped. A panel is not object storage, so keep your own copy of anything you can't lose.</p>
       </div>
-      <a class="btn primary" href="{{BASE}}/">Open dashboard</a>
+      <a class="btn primary big" href="{{BASE}}/">Open dashboard</a>
     </div>
   </section>
 </main>
 
 <footer class="foot">
   <span class="brand small">
-    <span class="mark" aria-hidden="true">
-      <svg viewBox="0 0 64 64" width="20" height="20" role="img" aria-label="Ntandomods mark">
-        <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#nd-g1)"/>
-        <path d="M19 45V19h6.4l13.2 17.6V19H45v26h-6.4L25.4 27.4V45z" fill="#140b02"/>
-      </svg>
-    </span>
+    <img class="brand-logo" src="{{BASE}}/static/ntandomods-mark.png" alt="" width="22" height="22">
     <span>Ntando Deploy</span>
   </span>
-  <span class="muted">Self-hosted Node.js deployment server · built by Ntandomods</span>
+  <span class="muted">A self-hosted deployment server built by Ntandomods</span>
 </footer>
+
+<script>
+(function () {
+  var body = document.getElementById('term-body');
+  if (!body || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var lines = body.querySelectorAll('.t-line');
+  Array.prototype.forEach.call(lines, function (l) { l.style.visibility = 'hidden'; });
+  var i = 0;
+  (function next() {
+    if (i >= lines.length) return;
+    var l = lines[i++];
+    l.style.visibility = 'visible';
+    l.classList.add('t-in');
+    setTimeout(next, i === 1 ? 900 : i === lines.length - 1 ? 1100 : 650);
+  })();
+})();
+</script>
 </body>
 </html>
